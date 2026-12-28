@@ -47,22 +47,33 @@ public class Length implements PathFunction {
             // for length - to the wildcard such that we request all of its children so we can get back an array and
             // take its length.
             Parameter lengthOfParameter = parameters.get(0);
+            PathToken mutatedTail = null;
             if (!lengthOfParameter.getPath().isFunctionPath()) {
                 Path path = lengthOfParameter.getPath();
-                if (path instanceof CompiledPath) {
-                    RootPathToken root = ((CompiledPath) path).getRoot();
+                if (path instanceof CompiledPath cp) {
+                    RootPathToken root = cp.getRoot();
                     PathToken tail = root.getNext();
                     while (null != tail && null != tail.getNext()) {
                         tail = tail.getNext();
                     }
                     if (null != tail) {
                         tail.setNext(new WildcardPathToken());
+                        mutatedTail = tail;
                     }
                 }
             }
-            Object innerModel = parameters.get(0).getPath().evaluate(model, model, ctx.configuration()).getValue();
-            if (ctx.configuration().jsonProvider().isArray(innerModel)) {
-                return ctx.configuration().jsonProvider().length(innerModel);
+            try {
+                Path p = parameters.get(0).getPath();
+                Object innerModel = (p instanceof CompiledPath cp)
+                        ? cp.evaluate(model, model, ctx.configuration(), false, false).getValue()
+                        : p.evaluate(model, model, ctx.configuration()).getValue();
+                if (ctx.configuration().jsonProvider().isArray(innerModel)) {
+                    return ctx.configuration().jsonProvider().length(innerModel);
+                }
+            } finally {
+                if (mutatedTail != null) {
+                    mutatedTail.setNext(null);
+                }
             }
         }
         if (ctx.configuration().jsonProvider().isArray(model)) {

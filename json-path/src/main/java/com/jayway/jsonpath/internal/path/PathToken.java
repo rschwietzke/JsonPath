@@ -27,8 +27,9 @@ public abstract class PathToken {
 
     private PathToken prev;
     private PathToken next;
-    private Boolean definite = null;
-    private Boolean upstreamDefinite = null;
+    // -1 = unset, 0 = false, 1 = true
+    private byte definite = -1;
+    private byte upstreamDefinite = -1;
     private int upstreamArrayIndex = -1;
 
 
@@ -42,107 +43,108 @@ public abstract class PathToken {
         return next;
     }
 
-    void handleObjectProperty(String currentPath, Object model, EvaluationContextImpl ctx, List<String> properties) {
+    void handleSingleProperty(String currentPath, Object model, EvaluationContextImpl ctx, String property) {
+        boolean computePaths = ctx.computePaths();
+        String evalPath = computePaths ? currentPath + "['" + property + "']" : null;
+        Object propertyVal = ctx.jsonProvider().getMapValue(model, property);
+        if (propertyVal == JsonProvider.UNDEFINED) {
+            assert this instanceof PropertyPathToken : "only PropertyPathToken is supported";
 
-        if(properties.size() == 1) {
-            String property = properties.get(0);
-            String evalPath = Utils.concat(currentPath, "['", property, "']");
-            Object propertyVal = readObjectProperty(property, model, ctx);
-            if(propertyVal == JsonProvider.UNDEFINED){
-                // Conditions below heavily depend on current token type (and its logic) and are not "universal",
-                // so this code is quite dangerous (I'd rather rewrite it & move to PropertyPathToken and implemented
-                // WildcardPathToken as a dynamic multi prop case of PropertyPathToken).
-                // Better safe than sorry.
-                assert this instanceof PropertyPathToken : "only PropertyPathToken is supported";
-
-                if(isLeaf()) {
-                    if(ctx.options().contains(Option.DEFAULT_PATH_LEAF_TO_NULL)){
-                        propertyVal =  null;
-                    } else {
-                        if(ctx.options().contains(Option.SUPPRESS_EXCEPTIONS) ||
-                           !ctx.options().contains(Option.REQUIRE_PROPERTIES)){
-                            return;
-                        } else {
-                            throw new PathNotFoundException("No results for path: " + evalPath);
-                        }
-                    }
+            if (isLeaf()) {
+                if (ctx.containsOption(Option.DEFAULT_PATH_LEAF_TO_NULL)) {
+                    propertyVal = null;
                 } else {
-                    if (! (isUpstreamDefinite() && isTokenDefinite()) &&
-                       !ctx.options().contains(Option.REQUIRE_PROPERTIES) ||
-                       ctx.options().contains(Option.SUPPRESS_EXCEPTIONS)){
-                        // If there is some indefiniteness in the path and properties are not required - we'll ignore
-                        // absent property. And also in case of exception suppression - so that other path evaluation
-                        // branches could be examined.
+                    if (ctx.containsOption(Option.SUPPRESS_EXCEPTIONS) ||
+                       !ctx.containsOption(Option.REQUIRE_PROPERTIES)) {
                         return;
                     } else {
-                        throw new PathNotFoundException("Missing property in path " + evalPath);
+                        String msgPath = evalPath != null ? evalPath : (currentPath != null ? currentPath : "") + "['" + property + "']";
+                        throw new PathNotFoundException("No results for path: " + msgPath);
                     }
                 }
-            }
-            PathRef pathRef = ctx.forUpdate() ? PathRef.create(model, property) : PathRef.NO_OP;
-            if (isLeaf()) {
-                String idx = "[" + String.valueOf(upstreamArrayIndex) + "]";
-                if(idx.equals("[-1]") || ctx.getRoot().getTail().prev().getPathFragment().equals(idx)){
-                    ctx.addResult(evalPath, pathRef, propertyVal);
+            } else {
+                if (!(isUpstreamDefinite() && isTokenDefinite()) &&
+                   !ctx.containsOption(Option.REQUIRE_PROPERTIES) ||
+                   ctx.containsOption(Option.SUPPRESS_EXCEPTIONS)) {
+                    return;
+                } else {
+                    String msgPath = evalPath != null ? evalPath : (currentPath != null ? currentPath : "") + "['" + property + "']";
+                    throw new PathNotFoundException("Missing property in path " + msgPath);
                 }
             }
-            else {
-                next().evaluate(evalPath, pathRef, propertyVal, ctx);
+        }
+        PathRef pathRef = ctx.forUpdate() ? PathRef.create(model, property) : PathRef.NO_OP;
+        if (isLeaf()) {
+            int upIdx = ctx.upstreamArrayIndex();
+            if (upIdx == -1) {
+                upIdx = upstreamArrayIndex;
+            }
+            if (upIdx == -1 || matchesUpstreamArrayIndex(ctx, upIdx)) {
+                ctx.addResult(evalPath, pathRef, propertyVal);
             }
         } else {
-            String evalPath = currentPath + "[" + Utils.join(", ", "'", properties) + "]";
-
-            assert isLeaf() : "non-leaf multi props handled elsewhere";
-
-            Object merged = ctx.jsonProvider().createMap();
-            for (String property : properties) {
-                Object propertyVal;
-                if(hasProperty(property, model, ctx)) {
-                    propertyVal = readObjectProperty(property, model, ctx);
-                    if(propertyVal == JsonProvider.UNDEFINED){
-                        if(ctx.options().contains(Option.DEFAULT_PATH_LEAF_TO_NULL)) {
-                            propertyVal = null;
-                        } else {
-                            continue;
-                        }
-                    }
-                } else {
-                    if(ctx.options().contains(Option.DEFAULT_PATH_LEAF_TO_NULL)){
-                        propertyVal = null;
-                    } else if (ctx.options().contains(Option.REQUIRE_PROPERTIES)) {
-                        throw new PathNotFoundException("Missing property in path " + evalPath);
-                    } else {
-                        continue;
-                    }
-                }
-                ctx.jsonProvider().setProperty(merged, property, propertyVal);
-            }
-            PathRef pathRef = ctx.forUpdate() ? PathRef.create(model, properties) : PathRef.NO_OP;
-            ctx.addResult(evalPath, pathRef, merged);
+            next.evaluate(evalPath, pathRef, propertyVal, ctx);
         }
     }
 
-    private static boolean hasProperty(String property, Object model, EvaluationContextImpl ctx) {
-        return ctx.jsonProvider().getPropertyKeys(model).contains(property);
+    private static boolean matchesUpstreamArrayIndex(EvaluationContextImpl ctx, int upIdx) {
+        String fragment = ctx.getRoot().getTail().prev().getPathFragment();
+        String idx = "[" + upIdx + "]";
+        return fragment.equals(idx);
     }
 
-    private static Object readObjectProperty(String property, Object model, EvaluationContextImpl ctx) {
-        return ctx.jsonProvider().getMapValue(model, property);
-    }
+    void handleObjectProperty(String currentPath, Object model, EvaluationContextImpl ctx, List<String> properties) {
+        if (properties.size() == 1) {
+            handleSingleProperty(currentPath, model, ctx, properties.get(0));
+            return;
+        }
 
+        boolean computePaths = ctx.computePaths();
+        String evalPath = computePaths ? currentPath + "[" + Utils.join(", ", "'", properties) + "]" : null;
+
+        assert isLeaf() : "non-leaf multi props handled elsewhere";
+
+        JsonProvider jp = ctx.jsonProvider();
+        Object merged = jp.createMap();
+        boolean defaultLeafNull = ctx.containsOption(Option.DEFAULT_PATH_LEAF_TO_NULL);
+        boolean requireProps = ctx.containsOption(Option.REQUIRE_PROPERTIES);
+        for (int i = 0, size = properties.size(); i < size; i++) {
+            String property = properties.get(i);
+            Object propertyVal = jp.getMapValue(model, property);
+            if (propertyVal == JsonProvider.UNDEFINED) {
+                if (defaultLeafNull) {
+                    propertyVal = null;
+                } else if (requireProps) {
+                    String msgPath = evalPath != null ? evalPath : (currentPath + "[" + Utils.join(", ", "'", properties) + "]");
+                    throw new PathNotFoundException("Missing property in path " + msgPath);
+                } else {
+                    continue;
+                }
+            }
+            jp.setProperty(merged, property, propertyVal);
+        }
+        PathRef pathRef = ctx.forUpdate() ? PathRef.create(model, properties) : PathRef.NO_OP;
+        ctx.addResult(evalPath, pathRef, merged);
+    }
 
     protected void handleArrayIndex(int index, String currentPath, Object model, EvaluationContextImpl ctx) {
-        String evalPath = Utils.concat(currentPath, "[", String.valueOf(index), "]");
+        JsonProvider jp = ctx.jsonProvider();
+        int len = jp.length(model);
+        int effectiveIndex = index < 0 ? len + index : index;
+        if (effectiveIndex < 0 || effectiveIndex >= len) {
+            return;
+        }
+        Object evalHit = jp.getArrayIndex(model, effectiveIndex);
+        handleArrayElement(index, evalHit, currentPath, model, ctx);
+    }
+
+    protected void handleArrayElement(int index, Object evalHit, String currentPath, Object model, EvaluationContextImpl ctx) {
+        String evalPath = ctx.computePaths() ? currentPath + "[" + index + "]" : null;
         PathRef pathRef = ctx.forUpdate() ? PathRef.create(model, index) : PathRef.NO_OP;
-        int effectiveIndex = index < 0 ? ctx.jsonProvider().length(model) + index : index;
-        try {
-            Object evalHit = ctx.jsonProvider().getArrayIndex(model, effectiveIndex);
-            if (isLeaf()) {
-                ctx.addResult(evalPath, pathRef, evalHit);
-            } else {
-                next().evaluate(evalPath, pathRef, evalHit, ctx);
-            }
-        } catch (IndexOutOfBoundsException e) {
+        if (isLeaf()) {
+            ctx.addResult(evalPath, pathRef, evalHit);
+        } else {
+            next.evaluate(evalPath, pathRef, evalHit, ctx);
         }
     }
 
@@ -162,14 +164,17 @@ public abstract class PathToken {
     }
 
     boolean isRoot() {
-        return  prev == null;
+        return prev == null;
     }
 
     boolean isUpstreamDefinite() {
-        if (upstreamDefinite == null) {
-            upstreamDefinite = isRoot() || prev.isTokenDefinite() && prev.isUpstreamDefinite();
+        byte u = upstreamDefinite;
+        if (u == -1) {
+            boolean res = isRoot() || (prev.isTokenDefinite() && prev.isUpstreamDefinite());
+            upstreamDefinite = (byte) (res ? 1 : 0);
+            return res;
         }
-        return upstreamDefinite;
+        return u == 1;
     }
 
     public int getTokenCount() {
@@ -184,14 +189,15 @@ public abstract class PathToken {
     }
 
     public boolean isPathDefinite() {
-        if(definite != null){
-            return definite.booleanValue();
+        byte d = definite;
+        if (d != -1) {
+            return d == 1;
         }
         boolean isDefinite = isTokenDefinite();
         if (isDefinite && !isLeaf()) {
             isDefinite = next.isPathDefinite();
         }
-        definite = isDefinite;
+        definite = (byte) (isDefinite ? 1 : 0);
         return isDefinite;
     }
 
@@ -218,7 +224,7 @@ public abstract class PathToken {
         ctx.addResult(currentPath, parent, pathFunction.invoke(currentPath, parent, model, ctx, null));
     }
 
-    public abstract void evaluate(String currentPath, PathRef parent,  Object model, EvaluationContextImpl ctx);
+    public abstract void evaluate(String currentPath, PathRef parent, Object model, EvaluationContextImpl ctx);
 
     public abstract boolean isTokenDefinite();
 
@@ -226,6 +232,7 @@ public abstract class PathToken {
 
     public void setNext(final PathToken next) {
         this.next = next;
+        this.definite = -1;
     }
 
     public PathToken getNext() {

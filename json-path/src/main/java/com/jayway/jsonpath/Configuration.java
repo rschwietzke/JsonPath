@@ -28,7 +28,13 @@ import static java.util.Arrays.asList;
  */
 public class Configuration {
 
-    private static Defaults DEFAULTS = null;
+    private static volatile Defaults DEFAULTS = null;
+    private static final Configuration DEFAULT_CONFIGURATION = new Configuration(
+            DefaultsImpl.INSTANCE.jsonProvider(),
+            DefaultsImpl.INSTANCE.mappingProvider(),
+            EnumSet.noneOf(Option.class),
+            Collections.emptyList()
+    );
 
     /**
      * Set Default configuration
@@ -39,17 +45,16 @@ public class Configuration {
     }
 
     private static Defaults getEffectiveDefaults(){
-        if (DEFAULTS == null) {
-          return DefaultsImpl.INSTANCE;
-        } else {
-          return DEFAULTS;
-        }
+        Defaults defaults = DEFAULTS;
+        return defaults == null ? DefaultsImpl.INSTANCE : defaults;
     }
 
     private final JsonProvider jsonProvider;
     private final MappingProvider mappingProvider;
     private final Set<Option> options;
+    private final int optionMask;
     private final Collection<EvaluationListener> evaluationListeners;
+    private final boolean hasEvaluationListeners;
 
     private Configuration(JsonProvider jsonProvider, MappingProvider mappingProvider, EnumSet<Option> options, Collection<EvaluationListener> evaluationListeners) {
         notNull(jsonProvider, "jsonProvider can not be null");
@@ -58,8 +63,16 @@ public class Configuration {
         notNull(evaluationListeners, "evaluationListeners can not be null");
         this.jsonProvider = jsonProvider;
         this.mappingProvider = mappingProvider;
-        this.options = Collections.unmodifiableSet(options);
-        this.evaluationListeners = Collections.unmodifiableCollection(evaluationListeners);
+        this.options = options.isEmpty() ? Collections.emptySet() : Collections.unmodifiableSet(options);
+        int mask = 0;
+        for (Option option : options) {
+            mask |= (1 << option.ordinal());
+        }
+        this.optionMask = mask;
+        this.hasEvaluationListeners = !evaluationListeners.isEmpty();
+        this.evaluationListeners = this.hasEvaluationListeners
+                ? Collections.unmodifiableCollection(evaluationListeners)
+                : Collections.emptyList();
     }
 
     /**
@@ -86,6 +99,14 @@ public class Configuration {
      */
     public Collection<EvaluationListener> getEvaluationListeners(){
         return evaluationListeners;
+    }
+
+    /**
+     * Fast check indicating whether any evaluation listeners are registered.
+     * @return true if at least one evaluation listener is registered
+     */
+    public boolean hasEvaluationListeners() {
+        return hasEvaluationListeners;
     }
 
     /**
@@ -130,8 +151,8 @@ public class Configuration {
     public Configuration addOptions(Option... options) {
         EnumSet<Option> opts = EnumSet.noneOf(Option.class);
         opts.addAll(this.options);
-        opts.addAll(asList(options));
-        return Configuration.builder().jsonProvider(jsonProvider).mappingProvider(mappingProvider).options(opts).evaluationListener(evaluationListeners).build();
+        Collections.addAll(opts, options);
+        return new Configuration(jsonProvider, mappingProvider, opts, evaluationListeners);
     }
 
     /**
@@ -140,7 +161,9 @@ public class Configuration {
      * @return the new configuration instance
      */
     public Configuration setOptions(Option... options) {
-        return Configuration.builder().jsonProvider(jsonProvider).mappingProvider(mappingProvider).options(options).evaluationListener(evaluationListeners).build();
+        EnumSet<Option> opts = EnumSet.noneOf(Option.class);
+        Collections.addAll(opts, options);
+        return new Configuration(jsonProvider, mappingProvider, opts, evaluationListeners);
     }
 
     /**
@@ -157,7 +180,7 @@ public class Configuration {
      * @return true if configurations contains option
      */
     public boolean containsOption(Option option){
-        return options.contains(option);
+        return option != null && (optionMask & (1 << option.ordinal())) != 0;
     }
 
     /**
@@ -165,7 +188,10 @@ public class Configuration {
      * @return a new configuration based on defaults
      */
     public static Configuration defaultConfiguration() {
-        Defaults defaults = getEffectiveDefaults();
+        Defaults defaults = DEFAULTS;
+        if (defaults == null) {
+            return DEFAULT_CONFIGURATION;
+        }
         return Configuration.builder().jsonProvider(defaults.jsonProvider()).options(defaults.options()).build();
     }
 
@@ -185,7 +211,7 @@ public class Configuration {
         private JsonProvider jsonProvider;
         private MappingProvider mappingProvider;
         private EnumSet<Option> options = EnumSet.noneOf(Option.class);
-        private Collection<EvaluationListener> evaluationListener = new ArrayList<EvaluationListener>();
+        private Collection<EvaluationListener> evaluationListener = Collections.emptyList();
 
         public ConfigurationBuilder jsonProvider(JsonProvider provider) {
             this.jsonProvider = provider;
@@ -199,7 +225,7 @@ public class Configuration {
 
         public ConfigurationBuilder options(Option... flags) {
             if(flags.length > 0) {
-                this.options.addAll(asList(flags));
+                Collections.addAll(this.options, flags);
             }
             return this;
         }
@@ -210,12 +236,12 @@ public class Configuration {
         }
 
         public ConfigurationBuilder evaluationListener(EvaluationListener... listener){
-            this.evaluationListener = Arrays.asList(listener);
+            this.evaluationListener = listener.length == 0 ? Collections.emptyList() : Arrays.asList(listener);
             return this;
         }
 
         public ConfigurationBuilder evaluationListener(Collection<EvaluationListener> listeners){
-            this.evaluationListener = listeners == null ? Collections.<EvaluationListener>emptyList() : listeners;
+            this.evaluationListener = listeners == null || listeners.isEmpty() ? Collections.emptyList() : listeners;
             return this;
         }
 

@@ -3,9 +3,8 @@ package com.jayway.jsonpath.internal.filter;
 import com.jayway.jsonpath.JsonPathException;
 import com.jayway.jsonpath.Predicate;
 
-import java.util.HashMap;
+import java.util.EnumMap;
 import java.util.Iterator;
-import java.util.Map;
 import java.util.regex.Pattern;
 
 import static com.jayway.jsonpath.internal.filter.ValueNodes.PatternNode;
@@ -13,14 +12,18 @@ import static com.jayway.jsonpath.internal.filter.ValueNodes.ValueListNode;
 
 public class EvaluatorFactory {
 
-    private static final Map<RelationalOperator, Evaluator> evaluators = new HashMap<RelationalOperator, Evaluator>();
+    private static final EnumMap<RelationalOperator, Evaluator> evaluators = new EnumMap<>(RelationalOperator.class);
+
+    private static final Evaluator EQ_EVALUATOR = new EqualsEvaluator();
+    private static final Evaluator TSEQ_EVALUATOR = new TypeSafeEqualsEvaluator();
+    private static final Evaluator IN_EVALUATOR = new InEvaluator();
 
     static {
         evaluators.put(RelationalOperator.EXISTS, new ExistsEvaluator());
         evaluators.put(RelationalOperator.NE, new NotEqualsEvaluator());
         evaluators.put(RelationalOperator.TSNE, new TypeSafeNotEqualsEvaluator());
-        evaluators.put(RelationalOperator.EQ, new EqualsEvaluator());
-        evaluators.put(RelationalOperator.TSEQ, new TypeSafeEqualsEvaluator());
+        evaluators.put(RelationalOperator.EQ, EQ_EVALUATOR);
+        evaluators.put(RelationalOperator.TSEQ, TSEQ_EVALUATOR);
         evaluators.put(RelationalOperator.LT, new LessThanEvaluator());
         evaluators.put(RelationalOperator.LTE, new LessThanEqualsEvaluator());
         evaluators.put(RelationalOperator.GT, new GreaterThanEvaluator());
@@ -28,7 +31,7 @@ public class EvaluatorFactory {
         evaluators.put(RelationalOperator.REGEX, new RegexpEvaluator());
         evaluators.put(RelationalOperator.SIZE, new SizeEvaluator());
         evaluators.put(RelationalOperator.EMPTY, new EmptyEvaluator());
-        evaluators.put(RelationalOperator.IN, new InEvaluator());
+        evaluators.put(RelationalOperator.IN, IN_EVALUATOR);
         evaluators.put(RelationalOperator.NIN, new NotInEvaluator());
         evaluators.put(RelationalOperator.ALL, new AllEvaluator());
         evaluators.put(RelationalOperator.CONTAINS, new ContainsEvaluator());
@@ -40,7 +43,7 @@ public class EvaluatorFactory {
     }
 
     public static Evaluator createEvaluator(RelationalOperator operator){
-        return evaluators.get(operator);
+        return operator == null ? null : evaluators.get(operator);
     }
 
     private static class ExistsEvaluator implements Evaluator {
@@ -56,14 +59,14 @@ public class EvaluatorFactory {
     private static class NotEqualsEvaluator implements Evaluator {
         @Override
         public boolean evaluate(ValueNode left, ValueNode right, Predicate.PredicateContext ctx) {
-            return !evaluators.get(RelationalOperator.EQ).evaluate(left, right, ctx);
+            return !EQ_EVALUATOR.evaluate(left, right, ctx);
         }
     }
 
     private static class TypeSafeNotEqualsEvaluator implements Evaluator {
         @Override
         public boolean evaluate(ValueNode left, ValueNode right, Predicate.PredicateContext ctx) {
-            return !evaluators.get(RelationalOperator.TSEQ).evaluate(left, right, ctx);
+            return !TSEQ_EVALUATOR.evaluate(left, right, ctx);
         }
     }
 
@@ -84,7 +87,7 @@ public class EvaluatorFactory {
             if(!left.getClass().equals(right.getClass())){
                 return false;
             }
-            return evaluators.get(RelationalOperator.EQ).evaluate(left, right, ctx);
+            return EQ_EVALUATOR.evaluate(left, right, ctx);
         }
     }
 
@@ -201,7 +204,7 @@ public class EvaluatorFactory {
     private static class NotInEvaluator implements Evaluator {
         @Override
         public boolean evaluate(ValueNode left, ValueNode right, Predicate.PredicateContext ctx) {
-            return !evaluators.get(RelationalOperator.IN).evaluate(left, right, ctx);
+            return !IN_EVALUATOR.evaluate(left, right, ctx);
         }
     }
 

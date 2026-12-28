@@ -14,11 +14,16 @@ public class ArraySliceOperation {
 
     private final Integer from;
     private final Integer to;
+    private final int fromValue;
+    private final int toValue;
     private final Operation operation;
+    private String cachedString;
 
     private ArraySliceOperation(Integer from, Integer to, Operation operation) {
         this.from = from;
         this.to = to;
+        this.fromValue = from != null ? from : 0;
+        this.toValue = to != null ? to : 0;
         this.operation = operation;
     }
 
@@ -30,34 +35,50 @@ public class ArraySliceOperation {
         return to;
     }
 
+    int fromValue() {
+        return fromValue;
+    }
+
+    int toValue() {
+        return toValue;
+    }
+
     public Operation operation() {
         return operation;
     }
 
     @Override
     public String toString() {
-        StringBuilder sb = new StringBuilder();
-        sb.append("[");
-        sb.append(from == null ? "" : from.toString());
-        sb.append(":");
-        sb.append(to == null ? "" : to.toString());
-        sb.append("]");
-
-        return sb.toString();
+        String s = cachedString;
+        if (s == null) {
+            s = "[" + (from == null ? "" : from.toString()) + ":" + (to == null ? "" : to.toString()) + "]";
+            cachedString = s;
+        }
+        return s;
     }
 
     public static ArraySliceOperation parse(String operation){
-        //check valid chars
-        for (int i = 0; i < operation.length(); i++) {
+        int len = operation.length();
+        int colonIdx = -1;
+        for (int i = 0; i < len; i++) {
             char c = operation.charAt(i);
-            if( !isDigit(c)  && c != '-' && c != ':'){
+            if (c == ':') {
+                if (colonIdx == -1) {
+                    colonIdx = i;
+                }
+            } else if (!isDigit(c) && c != '-') {
                 throw new InvalidPathException("Failed to parse SliceOperation: " + operation);
             }
         }
-        String[] tokens = operation.split(":");
+        if (colonIdx == -1) {
+            throw new InvalidPathException("Failed to parse SliceOperation: " + operation);
+        }
 
-        Integer tempFrom = tryRead(tokens, 0);
-        Integer tempTo = tryRead(tokens, 1);
+        int secondColon = operation.indexOf(':', colonIdx + 1);
+        int toEnd = secondColon == -1 ? len : secondColon;
+
+        Integer tempFrom = colonIdx > 0 ? Integer.parseInt(operation, 0, colonIdx, 10) : null;
+        Integer tempTo = toEnd > colonIdx + 1 ? Integer.parseInt(operation, colonIdx + 1, toEnd, 10) : null;
         Operation tempOperation;
 
         if (tempFrom != null && tempTo == null) {
@@ -71,16 +92,5 @@ public class ArraySliceOperation {
         }
 
         return new ArraySliceOperation(tempFrom, tempTo, tempOperation);
-    }
-
-    private static Integer tryRead(String[] tokens, int idx){
-        if(tokens.length > idx){
-            if(tokens[idx].equals("")){
-                return null;
-            }
-            return Integer.parseInt(tokens[idx]);
-        } else {
-            return null;
-        }
     }
 }

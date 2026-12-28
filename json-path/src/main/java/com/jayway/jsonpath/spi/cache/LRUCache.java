@@ -16,97 +16,173 @@ package com.jayway.jsonpath.spi.cache;
 
 import com.jayway.jsonpath.JsonPath;
 
-import java.util.Deque;
-import java.util.LinkedList;
-import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 
+/**
+ * O(1) thread-safe LRU cache backed by a {@link ConcurrentHashMap} and an intrusive doubly-linked list.
+ * Reads perform a lock-free map lookup and non-blocking {@code tryLock()} recency promotion to eliminate
+ * O(N) linked-list scans, per-hit node allocations, and lock convoys under concurrency.
+ */
 public class LRUCache implements Cache {
 
-    private final ReentrantLock lock = new ReentrantLock();
+    private static final class Entry {
+        final String key;
+        volatile JsonPath value;
+        Entry prev;
+        Entry next;
+        boolean linked;
 
-    private final Map<String, JsonPath> map = new ConcurrentHashMap<String, JsonPath>();
-    private final Deque<String> queue = new LinkedList<String>();
+        Entry(String key, JsonPath value) {
+            this.key = key;
+            this.value = value;
+        }
+    }
+
+    private final ReentrantLock lock = new ReentrantLock();
+    private final ConcurrentHashMap<String, Entry> map;
     private final int limit;
+
+    private volatile Entry head;
+    private Entry tail;
 
     public LRUCache(int limit) {
         this.limit = limit;
+        int initialCapacity = Math.min(Math.max(limit, 16), 256);
+        this.map = new ConcurrentHashMap<>(initialCapacity);
     }
 
+    @Override
     public void put(String key, JsonPath value) {
-        JsonPath oldValue = map.put(key, value);
-        if (oldValue != null) {
-            removeThenAddKey(key);
-        } else {
-            addKey(key);
+        if (limit <= 0) {
+            return;
         }
-        if (map.size() > limit) {
-            map.remove(removeLast());
+        lock.lock();
+        try {
+            Entry existing = map.get(key);
+            if (existing != null) {
+                existing.value = value;
+                if (existing != head) {
+                    moveToHeadLocked(existing);
+                }
+                return;
+            }
+            Entry entry = new Entry(key, value);
+            map.put(key, entry);
+            addFirstLocked(entry);
+            while (map.size() > limit && tail != null) {
+                Entry evicted = tail;
+                unlinkLocked(evicted);
+                map.remove(evicted.key, evicted);
+            }
+        } finally {
+            lock.unlock();
         }
     }
 
+    @Override
     public JsonPath get(String key) {
-        JsonPath jsonPath = map.get(key);
-        if(jsonPath != null){
-            removeThenAddKey(key);
+        Entry entry = map.get(key);
+        if (entry == null) {
+            return null;
         }
-        return jsonPath;
-    }
-
-    private void addKey(String key) {
-        lock.lock();
-        try {
-            queue.addFirst(key);
-        } finally {
-            lock.unlock();
+        JsonPath result = entry.value;
+        if (head != entry && lock.tryLock()) {
+            try {
+                if (entry.linked && head != entry) {
+                    moveToHeadLocked(entry);
+                }
+            } finally {
+                lock.unlock();
+            }
         }
-    }
-
-    private String removeLast() {
-        lock.lock();
-        try {
-            final String removedKey = queue.removeLast();
-            return removedKey;
-        } finally {
-            lock.unlock();
-        }
-    }
-
-    private void removeThenAddKey(String key) {
-        lock.lock();
-        try {
-            queue.removeFirstOccurrence(key);
-            queue.addFirst(key);
-        } finally {
-            lock.unlock();
-        }
-
-    }
-
-    private void removeFirstOccurrence(String key) {
-        lock.lock();
-        try {
-            queue.removeFirstOccurrence(key);
-        } finally {
-            lock.unlock();
-        }
+        return result;
     }
 
     public JsonPath getSilent(String key) {
-        return map.get(key);
+        Entry entry = map.get(key);
+        return entry != null ? entry.value : null;
     }
 
     public void remove(String key) {
-        removeFirstOccurrence(key);
-        map.remove(key);
+        lock.lock();
+        try {
+            Entry removed = map.remove(key);
+            if (removed != null && removed.linked) {
+                unlinkLocked(removed);
+            }
+        } finally {
+            lock.unlock();
+        }
     }
 
     public int size() {
         return map.size();
     }
 
+    @Override
     public String toString() {
-        return map.toString();
+        StringBuilder sb = new StringBuilder();
+        sb.append('{');
+        boolean first = true;
+        for (var e : map.entrySet()) {
+            if (!first) {
+                sb.append(", ");
+            }
+            first = false;
+            sb.append(e.getKey()).append('=').append(e.getValue().value);
+        }
+        sb.append('}');
+        return sb.toString();
+    }
+
+    private void addFirstLocked(Entry entry) {
+        entry.prev = null;
+        entry.next = head;
+        if (head != null) {
+            head.prev = entry;
+        } else {
+            tail = entry;
+        }
+        head = entry;
+        entry.linked = true;
+    }
+
+    private void unlinkLocked(Entry entry) {
+        Entry p = entry.prev;
+        Entry n = entry.next;
+        if (p != null) {
+            p.next = n;
+        } else {
+            head = n;
+        }
+        if (n != null) {
+            n.prev = p;
+        } else {
+            tail = p;
+        }
+        entry.prev = null;
+        entry.next = null;
+        entry.linked = false;
+    }
+
+    private void moveToHeadLocked(Entry entry) {
+        Entry p = entry.prev;
+        if (p == null) {
+            return;
+        }
+        Entry n = entry.next;
+        p.next = n;
+        if (n != null) {
+            n.prev = p;
+        } else {
+            tail = p;
+        }
+        entry.prev = null;
+        entry.next = head;
+        if (head != null) {
+            head.prev = entry;
+        }
+        head = entry;
     }
 }

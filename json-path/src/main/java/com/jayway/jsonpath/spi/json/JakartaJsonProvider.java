@@ -114,7 +114,7 @@ public class JakartaJsonProvider extends AbstractJsonProvider {
     	if (mutableJson) {
     		return new JsonArrayProxy(jsonBuilderFactory.createArrayBuilder().build());
     	} else {
-    		return new LinkedList<Object>();
+    		return new ArrayList<Object>();
     	}
     }
 

@@ -16,7 +16,12 @@ package com.jayway.jsonpath;
 
 
 import com.jayway.jsonpath.internal.*;
+import com.jayway.jsonpath.internal.path.CompiledPath;
+import com.jayway.jsonpath.internal.path.EvaluationContextImpl;
 import com.jayway.jsonpath.internal.path.PathCompiler;
+import com.jayway.jsonpath.spi.cache.Cache;
+import com.jayway.jsonpath.spi.cache.CacheProvider;
+import com.jayway.jsonpath.spi.json.AbstractJsonProvider;
 import com.jayway.jsonpath.spi.json.JsonProvider;
 
 import java.io.File;
@@ -24,6 +29,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
+import java.util.Arrays;
 
 import static com.jayway.jsonpath.Option.ALWAYS_RETURN_LIST;
 import static com.jayway.jsonpath.Option.AS_PATH_LIST;
@@ -176,20 +182,39 @@ public class JsonPath {
                 }
                 throw new JsonPathException("Options " + AS_PATH_LIST + " and " + ALWAYS_RETURN_LIST + " are not allowed when using path functions!");
             }
-            EvaluationContext evaluationContext = path.evaluate(jsonObject, jsonObject, configuration);
-            if (optSuppressExceptions && evaluationContext.getPathList().isEmpty()) {
+            EvaluationContextImpl evaluationContext = evaluateForRead(jsonObject, configuration, false);
+            if (optSuppressExceptions && evaluationContext.isEmpty()) {
                 return (T) (path.isDefinite() ? null : configuration.jsonProvider().createArray());
             }
             return evaluationContext.getValue(true);
         } else if (optAsPathList) {
-            EvaluationContext evaluationContext = path.evaluate(jsonObject, jsonObject, configuration);
-            if (optSuppressExceptions && evaluationContext.getPathList().isEmpty()) {
+            EvaluationContextImpl evaluationContext = evaluateForRead(jsonObject, configuration, true);
+            if (optSuppressExceptions && evaluationContext.isEmpty()) {
                 return (T) configuration.jsonProvider().createArray();
             }
             return (T) evaluationContext.getPath();
         } else {
-            EvaluationContext evaluationContext = path.evaluate(jsonObject, jsonObject, configuration);
-            if (optSuppressExceptions && evaluationContext.getPathList().isEmpty()) {
+            // Zero-allocation fast path for simple definite paths without listeners or AS_PATH_LIST
+            if (!configuration.hasEvaluationListeners() && path instanceof CompiledPath cp && cp.isFastDefinite()) {
+                JsonProvider jp = configuration.jsonProvider();
+                if (jp instanceof AbstractJsonProvider ajp && ajp.supportsDirectDefiniteRead()) {
+                    Object res = cp.evaluateDefiniteFast(jsonObject, configuration, false, optSuppressExceptions);
+                    if (res == CompiledPath.NOT_FOUND) {
+                        return (T) (optAlwaysReturnList ? jp.createArray() : null);
+                    }
+                    if (ajp.isDirectDefiniteResult(res)) {
+                        if (optAlwaysReturnList) {
+                            Object array = jp.createArray();
+                            jp.setArrayIndex(array, 0, res);
+                            return (T) array;
+                        }
+                        return (T) res;
+                    }
+                }
+            }
+
+            EvaluationContextImpl evaluationContext = evaluateForRead(jsonObject, configuration, false);
+            if (optSuppressExceptions && evaluationContext.isEmpty()) {
                 if (optAlwaysReturnList) {
                     return (T) configuration.jsonProvider().createArray();
                 } else {
@@ -207,6 +232,20 @@ public class JsonPath {
         }
     }
 
+    private EvaluationContextImpl evaluateForRead(Object jsonObject, Configuration configuration, boolean computePaths) {
+        if (path instanceof CompiledPath cp) {
+            return cp.evaluate(jsonObject, jsonObject, configuration, false, computePaths);
+        }
+        return (EvaluationContextImpl) path.evaluate(jsonObject, jsonObject, configuration);
+    }
+
+    private static boolean isEvaluationEmpty(EvaluationContext evaluationContext) {
+        if (evaluationContext instanceof EvaluationContextImpl impl) {
+            return impl.isEmpty();
+        }
+        return evaluationContext.getPathList().isEmpty();
+    }
+
     /**
      * Set the value this path points to in the provided jsonObject
      *
@@ -218,8 +257,8 @@ public class JsonPath {
     public <T> T set(Object jsonObject, Object newVal, Configuration configuration) {
         notNull(jsonObject, "json can not be null");
         notNull(configuration, "configuration can not be null");
-        EvaluationContext evaluationContext = path.evaluate(jsonObject, jsonObject, configuration, true);
-        if (evaluationContext.getPathList().isEmpty()) {
+        EvaluationContext evaluationContext = evaluateForUpdate(jsonObject, configuration);
+        if (isEvaluationEmpty(evaluationContext)) {
             boolean optSuppressExceptions = configuration.containsOption(Option.SUPPRESS_EXCEPTIONS);
             if (optSuppressExceptions) {
                 return handleMissingPathInContext(configuration);
@@ -231,6 +270,14 @@ public class JsonPath {
             updateOperation.set(newVal, configuration);
         }
         return resultByConfiguration(jsonObject, configuration, evaluationContext);
+    }
+
+    private EvaluationContext evaluateForUpdate(Object jsonObject, Configuration configuration) {
+        boolean computePaths = configuration.containsOption(AS_PATH_LIST) || configuration.hasEvaluationListeners();
+        if (path instanceof CompiledPath cp) {
+            return cp.evaluate(jsonObject, jsonObject, configuration, true, computePaths);
+        }
+        return path.evaluate(jsonObject, jsonObject, configuration, true);
     }
 
 
@@ -246,8 +293,8 @@ public class JsonPath {
         notNull(jsonObject, "json can not be null");
         notNull(configuration, "configuration can not be null");
         notNull(mapFunction, "mapFunction can not be null");
-        EvaluationContext evaluationContext = path.evaluate(jsonObject, jsonObject, configuration, true);
-        if (evaluationContext.getPathList().isEmpty()) {
+        EvaluationContext evaluationContext = evaluateForUpdate(jsonObject, configuration);
+        if (isEvaluationEmpty(evaluationContext)) {
             boolean optSuppressExceptions = configuration.containsOption(Option.SUPPRESS_EXCEPTIONS);
             if (optSuppressExceptions) {
                 return handleMissingPathInContext(configuration);
@@ -273,8 +320,8 @@ public class JsonPath {
     public <T> T delete(Object jsonObject, Configuration configuration) {
         notNull(jsonObject, "json can not be null");
         notNull(configuration, "configuration can not be null");
-        EvaluationContext evaluationContext = path.evaluate(jsonObject, jsonObject, configuration, true);
-        if (evaluationContext.getPathList().isEmpty()) {
+        EvaluationContext evaluationContext = evaluateForUpdate(jsonObject, configuration);
+        if (isEvaluationEmpty(evaluationContext)) {
             boolean optSuppressExceptions = configuration.containsOption(Option.SUPPRESS_EXCEPTIONS);
             if (optSuppressExceptions) {
                 return handleMissingPathInContext(configuration);
@@ -300,8 +347,8 @@ public class JsonPath {
     public <T> T add(Object jsonObject, Object value, Configuration configuration) {
         notNull(jsonObject, "json can not be null");
         notNull(configuration, "configuration can not be null");
-        EvaluationContext evaluationContext = path.evaluate(jsonObject, jsonObject, configuration, true);
-        if (evaluationContext.getPathList().isEmpty()) {
+        EvaluationContext evaluationContext = evaluateForUpdate(jsonObject, configuration);
+        if (isEvaluationEmpty(evaluationContext)) {
             boolean optSuppressExceptions = configuration.containsOption(Option.SUPPRESS_EXCEPTIONS);
             if (optSuppressExceptions) {
                 return handleMissingPathInContext(configuration);
@@ -329,8 +376,8 @@ public class JsonPath {
         notNull(jsonObject, "json can not be null");
         notEmpty(key, "key can not be null or empty");
         notNull(configuration, "configuration can not be null");
-        EvaluationContext evaluationContext = path.evaluate(jsonObject, jsonObject, configuration, true);
-        if (evaluationContext.getPathList().isEmpty()) {
+        EvaluationContext evaluationContext = evaluateForUpdate(jsonObject, configuration);
+        if (isEvaluationEmpty(evaluationContext)) {
             boolean optSuppressExceptions = configuration.containsOption(Option.SUPPRESS_EXCEPTIONS);
             if (optSuppressExceptions) {
                 return handleMissingPathInContext(configuration);
@@ -533,7 +580,9 @@ public class JsonPath {
      */
     @SuppressWarnings({"unchecked"})
     public static <T> T read(Object json, String jsonPath, Predicate... filters) {
-        return parse(json).read(jsonPath, filters);
+        notNull(json, "json object can not be null");
+        notEmpty(jsonPath, "path can not be null or empty");
+        return pathFromCache(jsonPath, filters).read(json, Configuration.defaultConfiguration());
     }
 
     /**
@@ -547,7 +596,23 @@ public class JsonPath {
      */
     @SuppressWarnings({"unchecked"})
     public static <T> T read(String json, String jsonPath, Predicate... filters) {
-        return new ParseContextImpl().parse(json).read(jsonPath, filters);
+        notEmpty(json, "json string can not be null or empty");
+        notEmpty(jsonPath, "path can not be null or empty");
+        Configuration cfg = Configuration.defaultConfiguration();
+        Object obj = cfg.jsonProvider().parse(json);
+        return pathFromCache(jsonPath, filters).read(obj, cfg);
+    }
+
+    private static JsonPath pathFromCache(String path, Predicate[] filters) {
+        Cache cache = CacheProvider.getCache();
+        String cacheKey = filters == null || filters.length == 0
+                ? path : Utils.concat(path, Arrays.toString(filters));
+        JsonPath jsonPath = cache.get(cacheKey);
+        if (jsonPath == null) {
+            jsonPath = compile(path, filters);
+            cache.put(cacheKey, jsonPath);
+        }
+        return jsonPath;
     }
 
 

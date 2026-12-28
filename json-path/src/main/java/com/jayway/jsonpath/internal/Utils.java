@@ -98,150 +98,123 @@ public final class Utils {
             return null;
         }
         int len = str.length();
-        StringWriter writer = new StringWriter(len * 2);
-
+        // Fast scan: if no character requires escaping, return original string without allocating
+        int firstEscape = -1;
         for (int i = 0; i < len; i++) {
             char ch = str.charAt(i);
+            if (ch > 0x7f || ch < 32 || ch == '"' || ch == '\\' || ch == '/' || (escapeSingleQuote && ch == '\'')) {
+                firstEscape = i;
+                break;
+            }
+        }
+        if (firstEscape == -1) {
+            return str;
+        }
 
-            // handle unicode
+        StringBuilder sb = new StringBuilder(len + 16);
+        sb.append(str, 0, firstEscape);
+
+        for (int i = firstEscape; i < len; i++) {
+            char ch = str.charAt(i);
+
             if (ch > 0xfff) {
-                writer.write("\\u" + hex(ch));
+                sb.append("\\u").append(hex(ch));
             } else if (ch > 0xff) {
-                writer.write("\\u0" + hex(ch));
+                sb.append("\\u0").append(hex(ch));
             } else if (ch > 0x7f) {
-                writer.write("\\u00" + hex(ch));
+                sb.append("\\u00").append(hex(ch));
             } else if (ch < 32) {
                 switch (ch) {
-                    case '\b':
-                        writer.write('\\');
-                        writer.write('b');
-                        break;
-                    case '\n':
-                        writer.write('\\');
-                        writer.write('n');
-                        break;
-                    case '\t':
-                        writer.write('\\');
-                        writer.write('t');
-                        break;
-                    case '\f':
-                        writer.write('\\');
-                        writer.write('f');
-                        break;
-                    case '\r':
-                        writer.write('\\');
-                        writer.write('r');
-                        break;
-                    default :
+                    case '\b' -> sb.append("\\b");
+                    case '\n' -> sb.append("\\n");
+                    case '\t' -> sb.append("\\t");
+                    case '\f' -> sb.append("\\f");
+                    case '\r' -> sb.append("\\r");
+                    default -> {
                         if (ch > 0xf) {
-                            writer.write("\\u00" + hex(ch));
+                            sb.append("\\u00").append(hex(ch));
                         } else {
-                            writer.write("\\u000" + hex(ch));
+                            sb.append("\\u000").append(hex(ch));
                         }
-                        break;
+                    }
                 }
             } else {
                 switch (ch) {
-                    case '\'':
+                    case '\'' -> {
                         if (escapeSingleQuote) {
-                            writer.write('\\');
+                            sb.append('\\');
                         }
-                        writer.write('\'');
-                        break;
-                    case '"':
-                        writer.write('\\');
-                        writer.write('"');
-                        break;
-                    case '\\':
-                        writer.write('\\');
-                        writer.write('\\');
-                        break;
-                    case '/':
-                        writer.write('\\');
-                        writer.write('/');
-                        break;
-                    default :
-                        writer.write(ch);
-                        break;
+                        sb.append('\'');
+                    }
+                    case '"' -> sb.append("\\\"");
+                    case '\\' -> sb.append("\\\\");
+                    case '/' -> sb.append("\\/");
+                    default -> sb.append(ch);
                 }
             }
         }
-        return writer.toString();
+        return sb.toString();
     }
 
     public static String unescape(String str) {
         if (str == null) {
             return null;
         }
+        int firstSlash = str.indexOf('\\');
+        if (firstSlash == -1) {
+            return str;
+        }
         int len = str.length();
-        StringWriter writer = new StringWriter(len);
-        StringBuilder unicode = new StringBuilder(4);
+        StringBuilder sb = new StringBuilder(len);
+        sb.append(str, 0, firstSlash);
         boolean hadSlash = false;
-        boolean inUnicode = false;
-        for (int i = 0; i < len; i++) {
+        int unicodeCount = -1;
+        int unicodeValue = 0;
+        for (int i = firstSlash; i < len; i++) {
             char ch = str.charAt(i);
-            if (inUnicode) {
-                unicode.append(ch);
-                if (unicode.length() == 4) {
-                    try {
-                        int value = Integer.parseInt(unicode.toString(), 16);
-                        writer.write((char) value);
-                        unicode.setLength(0);
-                        inUnicode = false;
-                        hadSlash = false;
-                    } catch (NumberFormatException nfe) {
-                        throw new JsonPathException("Unable to parse unicode value: " + unicode, nfe);
-                    }
+            if (unicodeCount >= 0) {
+                int digit = Character.digit(ch, 16);
+                if (digit < 0) {
+                    throw new JsonPathException("Unable to parse unicode value: " + str.substring(i - unicodeCount, Math.min(len, i - unicodeCount + 4)));
+                }
+                unicodeValue = (unicodeValue << 4) | digit;
+                unicodeCount++;
+                if (unicodeCount == 4) {
+                    sb.append((char) unicodeValue);
+                    unicodeCount = -1;
+                    unicodeValue = 0;
+                    hadSlash = false;
                 }
                 continue;
             }
             if (hadSlash) {
                 hadSlash = false;
                 switch (ch) {
-                    case '\\':
-                        writer.write('\\');
-                        break;
-                    case '\'':
-                        writer.write('\'');
-                        break;
-                    case '\"':
-                        writer.write('"');
-                        break;
-                    case 'r':
-                        writer.write('\r');
-                        break;
-                    case 'f':
-                        writer.write('\f');
-                        break;
-                    case 't':
-                        writer.write('\t');
-                        break;
-                    case 'n':
-                        writer.write('\n');
-                        break;
-                    case 'b':
-                        writer.write('\b');
-                        break;
-                    case 'u':
-                    {
-                        inUnicode = true;
-                        break;
+                    case '\\' -> sb.append('\\');
+                    case '\'' -> sb.append('\'');
+                    case '\"' -> sb.append('"');
+                    case 'r' -> sb.append('\r');
+                    case 'f' -> sb.append('\f');
+                    case 't' -> sb.append('\t');
+                    case 'n' -> sb.append('\n');
+                    case 'b' -> sb.append('\b');
+                    case 'u' -> {
+                        unicodeCount = 0;
+                        unicodeValue = 0;
                     }
-                    default :
-                        writer.write(ch);
-                        break;
+                    default -> sb.append(ch);
                 }
                 continue;
             } else if (ch == '\\') {
                 hadSlash = true;
                 continue;
             }
-            writer.write(ch);
+            sb.append(ch);
         }
         if (hadSlash) {
-            writer.write('\\');
+            sb.append('\\');
         }
-        return writer.toString();
+        return sb.toString();
     }
 
     /**

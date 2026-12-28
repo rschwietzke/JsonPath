@@ -71,7 +71,9 @@ public class PathCompiler {
             if(ci.lastCharIs('.')){
                 fail("Path must not end with a '.' or '..'");
             }
-            LinkedList<Predicate> filterStack = new LinkedList<Predicate>(asList(filters));
+            LinkedList<Predicate> filterStack = (filters == null || filters.length == 0)
+                    ? null
+                    : new LinkedList<>(asList(filters));
             return new PathCompiler(ci, filterStack).compile();
         } catch (Exception e) {
             InvalidPathException ipe;
@@ -94,7 +96,7 @@ public class PathCompiler {
         }
     }
 
-    private Boolean isPathContext(char c) {
+    private static boolean isPathContext(char c) {
         return (c == DOC_CONTEXT || c == EVAL_CONTEXT);
     }
 
@@ -426,7 +428,7 @@ public class PathCompiler {
 
         String[] tokens = expression.split(",");
 
-        if (filterStack.size() < tokens.length) {
+        if (filterStack == null || filterStack.size() < tokens.length) {
             throw new InvalidPathException("Not enough predicates supplied for filter [" + expression + "] at position " + path.position());
         }
 

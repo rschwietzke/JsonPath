@@ -39,48 +39,30 @@ public class FunctionPathToken extends PathToken {
         PathFunction pathFunction = PathFunctionFactory.newFunction(functionName);
         evaluateParameters(currentPath, parent, model, ctx);
         Object result = pathFunction.invoke(currentPath, parent, model, ctx, functionParams);
-        ctx.addResult(currentPath + "." + functionName, parent, result);
-        cleanWildcardPathToken();
+        String evalPath = ctx.computePaths() ? currentPath + "." + functionName : null;
+        ctx.addResult(evalPath, parent, result);
         if (!isLeaf()) {
             next().evaluate(currentPath, parent, result, ctx);
-        }
-    }
-
-    private void cleanWildcardPathToken() {
-        if (null != functionParams && functionParams.size() > 0) {
-            Path path = functionParams.get(0).getPath();
-            if (null != path && !path.isFunctionPath() && path instanceof CompiledPath) {
-                RootPathToken root = ((CompiledPath) path).getRoot();
-                PathToken tail = root.getNext();
-                while (null != tail && null != tail.getNext() ) {
-                    if(tail.getNext() instanceof WildcardPathToken){
-                        tail.setNext(tail.getNext().getNext());
-                        break;
-                    }
-                    tail = tail.getNext();
-                }
-            }
         }
     }
 
     private void evaluateParameters(String currentPath, PathRef parent, Object model, EvaluationContextImpl ctx) {
 
         if (null != functionParams) {
-            for (Parameter param : functionParams) {
+            for (int i = 0, size = functionParams.size(); i < size; i++) {
+                Parameter param = functionParams.get(i);
                 switch (param.getType()) {
-                    case PATH:
+                    case PATH -> {
                         PathLateBindingValue pathLateBindingValue = new PathLateBindingValue(param.getPath(), ctx.rootDocument(), ctx.configuration());
-                        if (!param.hasEvaluated()||!pathLateBindingValue.equals(param.getILateBingValue())) {
-                            param.setLateBinding(pathLateBindingValue);
-                            param.setEvaluated(true);
-                        }
-                        break;
-                    case JSON:
+                        param.setLateBinding(pathLateBindingValue);
+                        param.setEvaluated(true);
+                    }
+                    case JSON -> {
                         if (!param.hasEvaluated()) {
                             param.setLateBinding(new JsonLateBindingValue(ctx.configuration().jsonProvider(), param));
                             param.setEvaluated(true);
                         }
-                        break;
+                    }
                 }
             }
         }

@@ -6,19 +6,21 @@ package com.jayway.jsonpath.internal.function.numeric;
  * Created by mattg on 6/27/15.
  */
 public class StandardDeviation extends AbstractAggregation {
-    private Double sumSq = 0d;
-    private Double sum = 0d;
-    private Double count = 0d;
+    private double sumSq = 0d;
+    private double sum = 0d;
+    private long count = 0L;
 
     @Override
     protected void next(Number value) {
-        sum += value.doubleValue();
-        sumSq += value.doubleValue() * value.doubleValue();
+        double v = value.doubleValue();
+        sum += v;
+        sumSq += v * v;
         count++;
     }
 
     @Override
     protected Number getValue() {
-        return Math.sqrt(sumSq/count - sum*sum/count/count);
+        double c = count;
+        return Math.sqrt(sumSq / c - sum * sum / c / c);
     }
 }

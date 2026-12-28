@@ -1,6 +1,7 @@
 package com.jayway.jsonpath.internal.filter;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.regex.Pattern;
@@ -12,6 +13,7 @@ import com.jayway.jsonpath.PathNotFoundException;
 import com.jayway.jsonpath.Predicate;
 import com.jayway.jsonpath.internal.Path;
 import com.jayway.jsonpath.internal.Utils;
+import com.jayway.jsonpath.internal.path.CompiledPath;
 import com.jayway.jsonpath.internal.path.PathCompiler;
 import com.jayway.jsonpath.internal.path.PredicateContextImpl;
 import com.jayway.jsonpath.spi.json.JsonProvider;
@@ -31,8 +33,8 @@ import org.slf4j.LoggerFactory;
 public interface ValueNodes {
 
     NullNode NULL_NODE = new NullNode();
-    BooleanNode TRUE = new BooleanNode("true");
-    BooleanNode FALSE = new BooleanNode("false");
+    BooleanNode TRUE = new BooleanNode(true);
+    BooleanNode FALSE = new BooleanNode(false);
     UndefinedNode UNDEFINED = new UndefinedNode();
 
     //----------------------------------------------------
@@ -92,18 +94,17 @@ public interface ValueNodes {
         @Override
         public boolean equals(Object o) {
             if (this == o) return true;
-            if (!(o instanceof PatternNode)) return false;
+            if (!(o instanceof PatternNode that)) return false;
 
-            PatternNode that = (PatternNode) o;
-
-            return !(compiledPattern != null ? !compiledPattern.equals(that.compiledPattern) : that.compiledPattern != null);
-
+            return Objects.equals(compiledPattern, that.compiledPattern);
         }
     }
 
     class JsonNode extends ValueNode {
         private final Object json;
         private final boolean parsed;
+        private volatile Object cachedParsed;
+        private volatile ValueNode cachedValueListNode;
 
         JsonNode(CharSequence charSequence) {
             json = charSequence.toString();
@@ -113,15 +114,17 @@ public interface ValueNodes {
         JsonNode(Object parsedJson) {
             json = parsedJson;
             parsed = true;
+            cachedParsed = parsedJson;
         }
 
         @Override
         public Class<?> type(Predicate.PredicateContext ctx) {
-            if(isArray(ctx)) return List.class;
-            else if(isMap(ctx)) return Map.class;
-            else if(parse(ctx) instanceof Number) return Number.class;
-            else if(parse(ctx) instanceof String) return String.class;
-            else if(parse(ctx) instanceof Boolean) return Boolean.class;
+            Object p = parse(ctx);
+            if (p instanceof List) return List.class;
+            else if (p instanceof Map) return Map.class;
+            else if (p instanceof Number) return Number.class;
+            else if (p instanceof String) return String.class;
+            else if (p instanceof Boolean) return Boolean.class;
             else return Void.class;
         }
 
@@ -134,18 +137,34 @@ public interface ValueNodes {
         }
 
         public ValueNode asValueListNode(Predicate.PredicateContext ctx){
-            if(!isArray(ctx)){
-                return UNDEFINED;
-            } else {
-                return new ValueListNode(Collections.unmodifiableList((List) parse(ctx)));
+            ValueNode cached = cachedValueListNode;
+            if (cached != null) {
+                return cached;
             }
+            Object p = parse(ctx);
+            ValueNode result = (p instanceof List<?> list)
+                    ? new ValueListNode(Collections.unmodifiableList(list))
+                    : UNDEFINED;
+            if (!parsed) {
+                cachedValueListNode = result;
+            }
+            return result;
         }
 
         public Object parse(Predicate.PredicateContext ctx){
+            if (parsed) {
+                return json;
+            }
+            Object cached = cachedParsed;
+            if (cached != null) {
+                return cached;
+            }
             try {
-              return parsed ? json : new JSONParser(JSONParser.MODE_PERMISSIVE).parse(json.toString());
+                Object parsedObj = new JSONParser(JSONParser.MODE_PERMISSIVE).parse(json.toString());
+                cachedParsed = parsedObj;
+                return parsedObj;
             } catch (ParseException e) {
-              throw new IllegalArgumentException(e);
+                throw new IllegalArgumentException(e);
             }
         }
 
@@ -166,12 +185,15 @@ public interface ValueNodes {
         }
 
         public int length(Predicate.PredicateContext ctx) {
-            return isArray(ctx) ? ((List<?>) parse(ctx)).size() : -1;
+            Object p = parse(ctx);
+            return (p instanceof List<?> list) ? list.size() : -1;
         }
 
         public boolean isEmpty(Predicate.PredicateContext ctx) {
-            if (isArray(ctx) || isMap(ctx)) return ((Collection<?>) parse(ctx)).size() == 0;
-            else if((parse(ctx) instanceof String)) return ((String)parse(ctx)).length() == 0;
+            Object p = parse(ctx);
+            if (p instanceof Collection<?> c) return c.isEmpty();
+            if (p instanceof Map<?, ?> m) return m.isEmpty();
+            if (p instanceof String s) return s.isEmpty();
             return true;
         }
 
@@ -182,17 +204,15 @@ public interface ValueNodes {
 
         public boolean equals(JsonNode jsonNode, Predicate.PredicateContext ctx) {
             if (this == jsonNode) return true;
-            return !(json != null ? !json.equals(jsonNode.parse(ctx)) : jsonNode.json != null);
+            return Objects.equals(parse(ctx), jsonNode.parse(ctx));
         }
 
         @Override
         public boolean equals(Object o) {
             if (this == o) return true;
-            if (!(o instanceof JsonNode)) return false;
+            if (!(o instanceof JsonNode jsonNode)) return false;
 
-            JsonNode jsonNode = (JsonNode) o;
-
-            return !(json != null ? !json.equals(jsonNode.json) : jsonNode.json != null);
+            return Objects.equals(json, jsonNode.json);
         }
     }
 
@@ -218,7 +238,7 @@ public interface ValueNodes {
 
         @Override
         public NumberNode asNumberNode() {
-            BigDecimal number = null;
+            BigDecimal number;
             try {
                 number = new BigDecimal(string);
             } catch (NumberFormatException nfe){
@@ -232,15 +252,15 @@ public interface ValueNodes {
         }
 
         public int length(){
-            return getString().length();
+            return string.length();
         }
 
         public boolean isEmpty(){
-            return getString().isEmpty();
+            return string.isEmpty();
         }
 
         public boolean contains(String str) {
-            return getString().contains(str);
+            return string.contains(str);
         }
 
         @Override
@@ -265,26 +285,132 @@ public interface ValueNodes {
         @Override
         public boolean equals(Object o) {
             if (this == o) return true;
-            if (!(o instanceof StringNode) && !(o instanceof NumberNode)) return false;
-
-            StringNode that = ((ValueNode) o).asStringNode();
-
-            return !(string != null ? !string.equals(that.getString()) : that.getString() != null);
-
+            if (o instanceof StringNode that) {
+                return Objects.equals(string, that.string);
+            }
+            if (o instanceof NumberNode nn) {
+                return Objects.equals(string, nn.asStringNode().getString());
+            }
+            return false;
         }
     }
 
     class NumberNode extends ValueNode {
 
-        public static NumberNode NAN = new NumberNode((BigDecimal)null);
+        public static final NumberNode NAN = new NumberNode((BigDecimal) null);
+        private static final long MAX_EXACT_DOUBLE_LONG = 1L << 53;
 
         private final BigDecimal number;
+        private final double doubleValue;
+        private final boolean exactDouble;
+        private final long longValue;
+        private final boolean exactLong;
 
         NumberNode(BigDecimal number) {
             this.number = number;
+            if (number != null) {
+                double dv = number.doubleValue();
+                this.doubleValue = dv;
+                this.exactDouble = Double.isFinite(dv) && BigDecimal.valueOf(dv).compareTo(number) == 0;
+                long lv = 0L;
+                boolean el = false;
+                if (number.scale() <= 0 || number.stripTrailingZeros().scale() <= 0) {
+                    try {
+                        lv = number.longValueExact();
+                        el = true;
+                    } catch (ArithmeticException ignore) {
+                    }
+                }
+                this.longValue = lv;
+                this.exactLong = el;
+            } else {
+                this.doubleValue = Double.NaN;
+                this.exactDouble = false;
+                this.longValue = 0L;
+                this.exactLong = false;
+            }
         }
+
         NumberNode(CharSequence num) {
-            number = new BigDecimal(num.toString());
+            this(new BigDecimal(num.toString()));
+        }
+
+        static NumberNode of(Number n) {
+            if (n instanceof BigDecimal bd) {
+                return new NumberNode(bd);
+            } else if (n instanceof Integer i) {
+                return new NumberNode(BigDecimal.valueOf(i.longValue()));
+            } else if (n instanceof Long l) {
+                return new NumberNode(BigDecimal.valueOf(l));
+            } else if (n instanceof Double d) {
+                return new NumberNode(BigDecimal.valueOf(d));
+            } else if (n instanceof Short s) {
+                return new NumberNode(BigDecimal.valueOf(s.longValue()));
+            } else if (n instanceof Byte b) {
+                return new NumberNode(BigDecimal.valueOf(b.longValue()));
+            } else if (n instanceof BigInteger bi) {
+                return new NumberNode(new BigDecimal(bi));
+            } else {
+                return new NumberNode(n.toString());
+            }
+        }
+
+        /**
+         * Zero-allocation exact comparison of a JSON {@link Number} value against this {@code NumberNode}.
+         * Returns {@code < 0} if {@code left < this}, {@code 0} if equal, {@code > 0} if {@code left > this}.
+         */
+        int compareLeftNumberToThis(Number left) {
+            if (left instanceof Double d) {
+                double v = d;
+                if (exactDouble && Double.isFinite(v)) {
+                    if (v < doubleValue) return -1;
+                    if (v > doubleValue) return 1;
+                    return 0;
+                }
+                return BigDecimal.valueOf(v).compareTo(number);
+            } else if (left instanceof Integer i) {
+                long lv = i.longValue();
+                if (exactLong) {
+                    return Long.compare(lv, longValue);
+                }
+                if (exactDouble) {
+                    double dv = (double) lv;
+                    if (dv < doubleValue) return -1;
+                    if (dv > doubleValue) return 1;
+                    return 0;
+                }
+                return BigDecimal.valueOf(lv).compareTo(number);
+            } else if (left instanceof Long l) {
+                long lv = l;
+                if (exactLong) {
+                    return Long.compare(lv, longValue);
+                }
+                if (exactDouble && lv >= -MAX_EXACT_DOUBLE_LONG && lv <= MAX_EXACT_DOUBLE_LONG) {
+                    double dv = (double) lv;
+                    if (dv < doubleValue) return -1;
+                    if (dv > doubleValue) return 1;
+                    return 0;
+                }
+                return BigDecimal.valueOf(lv).compareTo(number);
+            } else if (left instanceof Short || left instanceof Byte) {
+                long lv = left.longValue();
+                if (exactLong) {
+                    return Long.compare(lv, longValue);
+                }
+                if (exactDouble) {
+                    double dv = (double) lv;
+                    if (dv < doubleValue) return -1;
+                    if (dv > doubleValue) return 1;
+                    return 0;
+                }
+                return BigDecimal.valueOf(lv).compareTo(number);
+            } else if (left instanceof BigDecimal bd) {
+                return bd.compareTo(number);
+            } else if (left instanceof BigInteger bi) {
+                return new BigDecimal(bi).compareTo(number);
+            } else {
+                return new BigDecimal(left.toString()).compareTo(number);
+            }
         }
 
         @Override
@@ -317,15 +443,26 @@ public interface ValueNodes {
         @Override
         public boolean equals(Object o) {
             if (this == o) return true;
-            if (!(o instanceof NumberNode) && !(o instanceof StringNode)) return false;
-
-            NumberNode that = ((ValueNode)o).asNumberNode();
-
-            if(that == NumberNode.NAN){
-                return false;
-            } else {
+            if (o instanceof NumberNode that) {
+                if (that == NumberNode.NAN || this == NumberNode.NAN) {
+                    return false;
+                }
+                if (this.exactLong && that.exactLong) {
+                    return this.longValue == that.longValue;
+                }
+                if (this.exactDouble && that.exactDouble) {
+                    return this.doubleValue == that.doubleValue;
+                }
                 return number.compareTo(that.number) == 0;
             }
+            if (o instanceof StringNode sn) {
+                NumberNode that = sn.asNumberNode();
+                if (that == NumberNode.NAN) {
+                    return false;
+                }
+                return number.compareTo(that.number) == 0;
+            }
+            return false;
         }
     }
 
@@ -374,7 +511,7 @@ public interface ValueNodes {
         public boolean equals(Object o) {
             if (this == o) return true;
             if (!(o instanceof OffsetDateTimeNode) && !(o instanceof StringNode)) return false;
-            OffsetDateTimeNode that = ((ValueNode)o).asOffsetDateTimeNode();
+            OffsetDateTimeNode that = ((ValueNode) o).asOffsetDateTimeNode();
             return dateTime.compareTo(that.dateTime) == 0;
         }
     }
@@ -382,7 +519,11 @@ public interface ValueNodes {
 
 
     class BooleanNode extends ValueNode {
-        private final Boolean value;
+        private final boolean value;
+
+        private BooleanNode(boolean boolValue) {
+            value = boolValue;
+        }
 
         private BooleanNode(CharSequence boolValue) {
             value = Boolean.parseBoolean(boolValue.toString());
@@ -407,17 +548,15 @@ public interface ValueNodes {
 
         @Override
         public String toString() {
-            return value.toString();
+            return Boolean.toString(value);
         }
 
         @Override
         public boolean equals(Object o) {
             if (this == o) return true;
-            if (!(o instanceof BooleanNode)) return false;
+            if (!(o instanceof BooleanNode that)) return false;
 
-            BooleanNode that = (BooleanNode) o;
-
-            return !(value != null ? !value.equals(that.value) : that.value != null);
+            return value == that.value;
         }
     }
 
@@ -457,11 +596,9 @@ public interface ValueNodes {
         @Override
         public boolean equals(Object o) {
             if (this == o) return true;
-            if (!(o instanceof ClassNode)) return false;
+            if (!(o instanceof ClassNode that)) return false;
 
-            ClassNode that = (ClassNode) o;
-
-            return !(clazz != null ? !clazz.equals(that.clazz) : that.clazz != null);
+            return Objects.equals(clazz, that.clazz);
         }
     }
 
@@ -491,10 +628,7 @@ public interface ValueNodes {
 
         @Override
         public boolean equals(Object o) {
-            if (this == o) return true;
-            if (!(o instanceof NullNode)) return false;
-
-            return true;
+            return o instanceof NullNode;
         }
     }
 
@@ -557,21 +691,45 @@ public interface ValueNodes {
 
     class ValueListNode extends ValueNode implements Iterable<ValueNode> {
 
-        private List<ValueNode> nodes = new ArrayList<ValueNode>();
+        private final List<ValueNode> nodes;
+        private final Set<String> allStringsSet;
 
         public ValueListNode(Collection<?> values) {
+            List<ValueNode> list = new ArrayList<>(values.size());
+            boolean onlyStrings = true;
             for (Object value : values) {
-                nodes.add(toValueNode(value));
+                ValueNode vn = toValueNode(value);
+                list.add(vn);
+                if (!(vn instanceof StringNode)) {
+                    onlyStrings = false;
+                }
+            }
+            this.nodes = list;
+            if (onlyStrings && !list.isEmpty()) {
+                Set<String> set = HashSet.newHashSet(list.size());
+                for (ValueNode vn : list) {
+                    set.add(((StringNode) vn).getString());
+                }
+                this.allStringsSet = set;
+            } else {
+                this.allStringsSet = null;
             }
         }
 
+        Set<String> getAllStringsSet() {
+            return allStringsSet;
+        }
+
         public boolean contains(ValueNode node){
+            if (allStringsSet != null && node instanceof StringNode sn) {
+                return allStringsSet.contains(sn.getString());
+            }
             return nodes.contains(node);
         }
 
         public boolean subsetof(ValueListNode right) {
-            for (ValueNode leftNode : nodes) {
-                if (!right.nodes.contains(leftNode)) {
+            for (int i = 0, size = nodes.size(); i < size; i++) {
+                if (!right.contains(nodes.get(i))) {
                     return false;
                 }
             }
@@ -603,9 +761,7 @@ public interface ValueNodes {
         @Override
         public boolean equals(Object o) {
             if (this == o) return true;
-            if (!(o instanceof ValueListNode)) return false;
-
-            ValueListNode that = (ValueListNode) o;
+            if (!(o instanceof ValueListNode that)) return false;
 
             return nodes.equals(that.nodes);
         }
@@ -636,7 +792,9 @@ public interface ValueNodes {
             this.path = path;
             this.existsCheck = existsCheck;
             this.shouldExist = shouldExist;
-            logger.trace("PathNode {} existsCheck: {}", path, existsCheck);
+            if (logger.isTraceEnabled()) {
+                logger.trace("PathNode {} existsCheck: {}", path, existsCheck);
+            }
         }
 
         public Path getPath() {
@@ -670,14 +828,19 @@ public interface ValueNodes {
 
         @Override
         public String toString() {
-            return existsCheck && ! shouldExist ? Utils.concat("!" , path.toString()) : path.toString();
+            return existsCheck && !shouldExist ? Utils.concat("!", path.toString()) : path.toString();
         }
 
         public ValueNode evaluate(Predicate.PredicateContext ctx) {
             if (isExistsCheck()) {
+                if (path instanceof CompiledPath cp && cp.isFastDefinite()) {
+                    return cp.evaluateDefiniteExists(ctx.item(), ctx.configuration().jsonProvider()) ? TRUE : FALSE;
+                }
                 try {
                     Configuration c = Configuration.builder().jsonProvider(ctx.configuration().jsonProvider()).options(Option.REQUIRE_PROPERTIES).build();
-                    Object result = path.evaluate(ctx.item(), ctx.root(), c).getValue(false);
+                    Object result = path instanceof CompiledPath cp
+                            ? cp.evaluate(ctx.item(), ctx.root(), c, false, false).getValue(false)
+                            : path.evaluate(ctx.item(), ctx.root(), c).getValue(false);
                     return result == JsonProvider.UNDEFINED ? FALSE : TRUE;
                 } catch (PathNotFoundException e) {
                     return FALSE;
@@ -685,24 +848,34 @@ public interface ValueNodes {
             } else {
                 try {
                     Object res;
-                    if (ctx instanceof PredicateContextImpl) {
-                        //This will use cache for document ($) queries
-                        PredicateContextImpl ctxi = (PredicateContextImpl) ctx;
-                        res = ctxi.evaluate(path);
+                    if (ctx instanceof PredicateContextImpl ctxi) {
+                        // Uses cache for document ($) queries and zero-exception fast path for definite paths
+                        res = ctxi.evaluateOrUndefined(path);
+                        if (res == CompiledPath.NOT_FOUND) {
+                            return UNDEFINED;
+                        }
                     } else {
                         Object doc = path.isRootPath() ? ctx.root() : ctx.item();
-                        res = path.evaluate(doc, ctx.root(), ctx.configuration()).getValue();
+                        if (path instanceof CompiledPath cp && cp.isFastDefinite()) {
+                            res = cp.evaluateDefiniteFast(doc, ctx.configuration(), true, true);
+                            if (res == CompiledPath.NOT_FOUND) {
+                                return UNDEFINED;
+                            }
+                        } else {
+                            res = path.evaluate(doc, ctx.root(), ctx.configuration()).getValue();
+                        }
                     }
-                    res = ctx.configuration().jsonProvider().unwrap(res);
+                    JsonProvider jp = ctx.configuration().jsonProvider();
+                    res = jp.unwrap(res);
 
-                    if (res instanceof Number) return ValueNode.createNumberNode(res.toString());
-                    else if (res instanceof String) return ValueNode.createStringNode(res.toString(), false);
-                    else if (res instanceof Boolean) return ValueNode.createBooleanNode(res.toString());
-                    else if (res instanceof OffsetDateTime) return ValueNode.createOffsetDateTimeNode(res.toString()); //workaround for issue: https://github.com/json-path/JsonPath/issues/613
+                    if (res instanceof String s) return ValueNode.createStringNode(s, false);
+                    else if (res instanceof Number n) return ValueNode.createNumberNode(n);
+                    else if (res instanceof Boolean b) return b ? TRUE : FALSE;
                     else if (res == null) return NULL_NODE;
-                    else if (ctx.configuration().jsonProvider().isArray(res)) return ValueNode.createJsonNode(ctx.configuration().mappingProvider().map(res, List.class, ctx.configuration()));
-                    else if (ctx.configuration().jsonProvider().isMap(res)) return ValueNode.createJsonNode(ctx.configuration().mappingProvider().map(res, Map.class, ctx.configuration()));
-                    else throw new JsonPathException("Could not convert " + res.getClass().toString()+":"+ res.toString() + " to a ValueNode");
+                    else if (res instanceof OffsetDateTime odt) return ValueNode.createOffsetDateTimeNode(odt); //workaround for issue: https://github.com/json-path/JsonPath/issues/613
+                    else if (jp.isArray(res)) return ValueNode.createJsonNode(ctx.configuration().mappingProvider().map(res, List.class, ctx.configuration()));
+                    else if (jp.isMap(res)) return ValueNode.createJsonNode(ctx.configuration().mappingProvider().map(res, Map.class, ctx.configuration()));
+                    else throw new JsonPathException("Could not convert " + res.getClass().toString() + ":" + res.toString() + " to a ValueNode");
                 } catch (PathNotFoundException e) {
                     return UNDEFINED;
                 }

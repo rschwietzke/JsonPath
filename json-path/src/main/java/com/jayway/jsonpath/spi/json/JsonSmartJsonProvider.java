@@ -93,4 +93,19 @@ public class JsonSmartJsonProvider extends AbstractJsonProvider {
     private JSONParser createParser() {
         return new JSONParser(parseMode);
     }
+
+    @Override
+    public boolean usesRawCollections() {
+        return true;
+    }
+
+    @Override
+    public boolean supportsDirectDefiniteRead() {
+        return true;
+    }
+
+    @Override
+    public boolean isDirectDefiniteResult(Object value) {
+        return true;
+    }
 }

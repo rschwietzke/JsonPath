@@ -43,13 +43,32 @@ public enum RelationalOperator {
     }
 
     public static RelationalOperator fromString(String operatorString) {
-        String upperCaseOperatorString = operatorString.toUpperCase(Locale.ROOT);
-        for (RelationalOperator operator : RelationalOperator.values()) {
-            if(operator.operatorString.equals(upperCaseOperatorString) ){
-                return operator;
-            }
-        }
-        throw new InvalidPathException("Filter operator " + operatorString + " is not supported!");
+        return switch (operatorString) {
+            case "==" -> EQ;
+            case "!=" -> NE;
+            case "<" -> LT;
+            case "<=" -> LTE;
+            case ">" -> GT;
+            case ">=" -> GTE;
+            case "=~" -> REGEX;
+            case "===" -> TSEQ;
+            case "!==" -> TSNE;
+            default -> switch (operatorString.toUpperCase(Locale.ROOT)) {
+                case "IN" -> IN;
+                case "NIN" -> NIN;
+                case "CONTAINS" -> CONTAINS;
+                case "ALL" -> ALL;
+                case "SIZE" -> SIZE;
+                case "EXISTS" -> EXISTS;
+                case "TYPE" -> TYPE;
+                case "MATCHES" -> MATCHES;
+                case "EMPTY" -> EMPTY;
+                case "SUBSETOF" -> SUBSETOF;
+                case "ANYOF" -> ANYOF;
+                case "NONEOF" -> NONEOF;
+                default -> throw new InvalidPathException("Filter operator " + operatorString + " is not supported!");
+            };
+        };
     }
 
     @Override

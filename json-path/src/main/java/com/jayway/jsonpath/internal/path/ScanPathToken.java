@@ -16,9 +16,13 @@ package com.jayway.jsonpath.internal.path;
 
 import com.jayway.jsonpath.Option;
 import com.jayway.jsonpath.internal.PathRef;
+import com.jayway.jsonpath.spi.json.AbstractJsonProvider;
 import com.jayway.jsonpath.spi.json.JsonProvider;
 
 import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.RandomAccess;
 
 /**
  *
@@ -30,77 +34,185 @@ public class ScanPathToken extends PathToken {
 
     @Override
     public void evaluate(String currentPath, PathRef parent, Object model, EvaluationContextImpl ctx) {
-
         PathToken pt = next();
 
-        walk(pt, currentPath, parent,  model, ctx, createScanPredicate(pt, ctx));
+        // Ultra-fast specialized deep scan for the most common read case: $..singleProperty (e.g., $..price, $..author)
+        if (!ctx.computePaths() && !ctx.forUpdate()
+                && pt instanceof PropertyPathToken ppt
+                && ppt.singlePropertyCase()
+                && ppt.isLeaf()) {
+            boolean defaultLeafNull = ctx.containsOption(Option.DEFAULT_PATH_LEAF_TO_NULL);
+            JsonProvider jp = ctx.jsonProvider();
+            boolean rawCollections = jp instanceof AbstractJsonProvider ajp && ajp.usesRawCollections();
+            if (rawCollections) {
+                walkSinglePropertyLeafRaw(ppt.getSingleProperty(), defaultLeafNull, model, ctx);
+            } else {
+                walkSinglePropertyLeafProvider(ppt.getSingleProperty(), defaultLeafNull, model, ctx, jp);
+            }
+            return;
+        }
+
+        walk(pt, currentPath, parent, model, ctx, createScanPredicate(pt, ctx));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void walkSinglePropertyLeafRaw(String property, boolean defaultLeafNull, Object model, EvaluationContextImpl ctx) {
+        if (model instanceof Map<?, ?> map) {
+            Object val = ((Map<Object, Object>) map).getOrDefault(property, JsonProvider.UNDEFINED);
+            if (val != JsonProvider.UNDEFINED) {
+                ctx.addResult(null, PathRef.NO_OP, val);
+            } else if (defaultLeafNull) {
+                ctx.addResult(null, PathRef.NO_OP, null);
+            }
+            for (Object child : map.values()) {
+                if (child instanceof Map || child instanceof List) {
+                    walkSinglePropertyLeafRaw(property, defaultLeafNull, child, ctx);
+                }
+            }
+        } else if (model instanceof List<?> list) {
+            if (list instanceof RandomAccess) {
+                for (int i = 0, n = list.size(); i < n; i++) {
+                    Object child = list.get(i);
+                    if (child instanceof Map || child instanceof List) {
+                        walkSinglePropertyLeafRaw(property, defaultLeafNull, child, ctx);
+                    }
+                }
+            } else {
+                for (Object child : list) {
+                    if (child instanceof Map || child instanceof List) {
+                        walkSinglePropertyLeafRaw(property, defaultLeafNull, child, ctx);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void walkSinglePropertyLeafProvider(String property, boolean defaultLeafNull, Object model, EvaluationContextImpl ctx, JsonProvider jp) {
+        if (jp.isMap(model)) {
+            Object val = jp.getMapValue(model, property);
+            if (val != JsonProvider.UNDEFINED) {
+                ctx.addResult(null, PathRef.NO_OP, val);
+            } else if (defaultLeafNull) {
+                ctx.addResult(null, PathRef.NO_OP, null);
+            }
+            for (String key : jp.getPropertyKeys(model)) {
+                Object child = jp.getMapValue(model, key);
+                if (child != JsonProvider.UNDEFINED && (jp.isMap(child) || jp.isArray(child))) {
+                    walkSinglePropertyLeafProvider(property, defaultLeafNull, child, ctx, jp);
+                }
+            }
+        } else if (jp.isArray(model)) {
+            int len = jp.length(model);
+            for (int i = 0; i < len; i++) {
+                Object child = jp.getArrayIndex(model, i);
+                if (jp.isMap(child) || jp.isArray(child)) {
+                    walkSinglePropertyLeafProvider(property, defaultLeafNull, child, ctx, jp);
+                }
+            }
+        }
     }
 
     public static void walk(PathToken pt, String currentPath, PathRef parent, Object model, EvaluationContextImpl ctx, Predicate predicate) {
-        if (ctx.jsonProvider().isMap(model)) {
+        JsonProvider jp = ctx.jsonProvider();
+        if (jp.isMap(model)) {
             walkObject(pt, currentPath, parent, model, ctx, predicate);
-        } else if (ctx.jsonProvider().isArray(model)) {
+        } else if (jp.isArray(model)) {
             walkArray(pt, currentPath, parent, model, ctx, predicate);
         }
     }
 
     public static void walkArray(PathToken pt, String currentPath, PathRef parent, Object model, EvaluationContextImpl ctx, Predicate predicate) {
+        JsonProvider jp = ctx.jsonProvider();
+        boolean computePaths = ctx.computePaths();
+        boolean forUpdate = ctx.forUpdate();
+        boolean rawCollections = jp instanceof AbstractJsonProvider ajp && ajp.usesRawCollections();
 
         if (predicate.matches(model)) {
             if (pt.isLeaf()) {
                 pt.evaluate(currentPath, parent, model, ctx);
             } else {
                 PathToken next = pt.next();
-                Iterable<?> models = ctx.jsonProvider().toIterable(model);
-                int idx = 0;
-                for (Object evalModel : models) {
-                    String evalPath = currentPath + "[" + idx + "]";
-                    next.setUpstreamArrayIndex(idx);
-                    next.evaluate(evalPath, parent, evalModel, ctx);
-                    idx++;
+                int prevUpstreamIdx = ctx.upstreamArrayIndex();
+                try {
+                    Iterable<?> models = jp.toIterable(model);
+                    int idx = 0;
+                    for (Object evalModel : models) {
+                        String evalPath = computePaths ? currentPath + "[" + idx + "]" : null;
+                        ctx.setUpstreamArrayIndex(idx);
+                        next.evaluate(evalPath, parent, evalModel, ctx);
+                        idx++;
+                    }
+                } finally {
+                    ctx.setUpstreamArrayIndex(prevUpstreamIdx);
                 }
             }
         }
 
-        Iterable<?> models = ctx.jsonProvider().toIterable(model);
+        if (rawCollections && !computePaths && !forUpdate && model instanceof List<?> list && list instanceof RandomAccess) {
+            for (int i = 0, n = list.size(); i < n; i++) {
+                Object evalModel = list.get(i);
+                if (evalModel instanceof Map || evalModel instanceof List) {
+                    walk(pt, null, PathRef.NO_OP, evalModel, ctx, predicate);
+                }
+            }
+            return;
+        }
+
+        Iterable<?> models = jp.toIterable(model);
         int idx = 0;
         for (Object evalModel : models) {
-            String evalPath = currentPath + "[" + idx + "]";
-            walk(pt, evalPath, PathRef.create(model, idx), evalModel, ctx, predicate);
+            if (jp.isMap(evalModel) || jp.isArray(evalModel)) {
+                String evalPath = computePaths ? currentPath + "[" + idx + "]" : null;
+                PathRef ref = forUpdate ? PathRef.create(model, idx) : PathRef.NO_OP;
+                walk(pt, evalPath, ref, evalModel, ctx, predicate);
+            }
             idx++;
         }
     }
 
     public static void walkObject(PathToken pt, String currentPath, PathRef parent, Object model, EvaluationContextImpl ctx, Predicate predicate) {
-
         if (predicate.matches(model)) {
             pt.evaluate(currentPath, parent, model, ctx);
         }
-        Collection<String> properties = ctx.jsonProvider().getPropertyKeys(model);
 
+        JsonProvider jp = ctx.jsonProvider();
+        boolean computePaths = ctx.computePaths();
+        boolean forUpdate = ctx.forUpdate();
+        boolean rawCollections = jp instanceof AbstractJsonProvider ajp && ajp.usesRawCollections();
+
+        if (rawCollections && !computePaths && !forUpdate && model instanceof Map<?, ?> map) {
+            for (Object child : map.values()) {
+                if (child instanceof Map || child instanceof List) {
+                    walk(pt, null, PathRef.NO_OP, child, ctx, predicate);
+                }
+            }
+            return;
+        }
+
+        Collection<String> properties = jp.getPropertyKeys(model);
         for (String property : properties) {
-            String evalPath = currentPath + "['" + property + "']";
-            Object propertyModel = ctx.jsonProvider().getMapValue(model, property);
-            if (propertyModel != JsonProvider.UNDEFINED) {
-                walk(pt, evalPath, PathRef.create(model, property), propertyModel, ctx, predicate);
+            Object propertyModel = jp.getMapValue(model, property);
+            if (propertyModel != JsonProvider.UNDEFINED && (jp.isMap(propertyModel) || jp.isArray(propertyModel))) {
+                String evalPath = computePaths ? currentPath + "['" + property + "']" : null;
+                PathRef ref = forUpdate ? PathRef.create(model, property) : PathRef.NO_OP;
+                walk(pt, evalPath, ref, propertyModel, ctx, predicate);
             }
         }
     }
 
     private static Predicate createScanPredicate(final PathToken target, final EvaluationContextImpl ctx) {
-        if (target instanceof PropertyPathToken) {
-            return new PropertyPathTokenPredicate(target, ctx);
+        if (target instanceof PropertyPathToken ppt) {
+            return new PropertyPathTokenPredicate(ppt, ctx);
         } else if (target instanceof ArrayPathToken) {
             return new ArrayPathTokenPredicate(ctx);
         } else if (target instanceof WildcardPathToken) {
-            return new WildcardPathTokenPredicate();
-        } else if (target instanceof PredicatePathToken) {
-            return new FilterPathTokenPredicate(target, ctx);
+            return WILD_PREDICATE;
+        } else if (target instanceof PredicatePathToken predToken) {
+            return new FilterPathTokenPredicate(predToken, ctx);
         } else {
             return FALSE_PREDICATE;
         }
     }
-
 
     @Override
     public boolean isTokenDefinite() {
@@ -116,21 +228,16 @@ public class ScanPathToken extends PathToken {
         boolean matches(Object model);
     }
 
-    private static final Predicate FALSE_PREDICATE = new Predicate() {
-
-        @Override
-        public boolean matches(Object model) {
-            return false;
-        }
-    };
+    private static final Predicate FALSE_PREDICATE = model -> false;
+    private static final Predicate WILD_PREDICATE = model -> true;
 
     private static final class FilterPathTokenPredicate implements Predicate {
         private final EvaluationContextImpl ctx;
-        private PredicatePathToken predicatePathToken;
+        private final PredicatePathToken predicatePathToken;
 
-        private FilterPathTokenPredicate(PathToken target, EvaluationContextImpl ctx) {
+        private FilterPathTokenPredicate(PredicatePathToken target, EvaluationContextImpl ctx) {
             this.ctx = ctx;
-            predicatePathToken = (PredicatePathToken) target;
+            this.predicatePathToken = target;
         }
 
         @Override
@@ -139,68 +246,47 @@ public class ScanPathToken extends PathToken {
         }
     }
 
-    private static final class WildcardPathTokenPredicate implements Predicate {
-
-        @Override
-        public boolean matches(Object model) {
-            return true;
-        }
-    }
-
     private static final class ArrayPathTokenPredicate implements Predicate {
-        private final EvaluationContextImpl ctx;
+        private final JsonProvider jsonProvider;
 
         private ArrayPathTokenPredicate(EvaluationContextImpl ctx) {
-            this.ctx = ctx;
+            this.jsonProvider = ctx.jsonProvider();
         }
 
         @Override
         public boolean matches(Object model) {
-            return ctx.jsonProvider().isArray(model);
+            return jsonProvider.isArray(model);
         }
     }
 
     private static final class PropertyPathTokenPredicate implements Predicate {
         private final EvaluationContextImpl ctx;
-        private PropertyPathToken propertyPathToken;
+        private final JsonProvider jsonProvider;
+        private final PropertyPathToken propertyPathToken;
+        private final String singleProperty;
+        private final boolean alwaysMatch;
 
-        private PropertyPathTokenPredicate(PathToken target, EvaluationContextImpl ctx) {
+        private PropertyPathTokenPredicate(PropertyPathToken target, EvaluationContextImpl ctx) {
             this.ctx = ctx;
-            propertyPathToken = (PropertyPathToken) target;
+            this.jsonProvider = ctx.jsonProvider();
+            this.propertyPathToken = target;
+            this.singleProperty = target.getSingleProperty();
+            this.alwaysMatch = !target.isTokenDefinite()
+                    || (target.isLeaf() && ctx.containsOption(Option.DEFAULT_PATH_LEAF_TO_NULL));
         }
 
         @Override
         public boolean matches(Object model) {
-
-            if (! ctx.jsonProvider().isMap(model)) {
+            if (!jsonProvider.isMap(model)) {
                 return false;
             }
-
-//
-// The commented code below makes it really hard understand, use and predict the result
-// of deep scanning operations. It might be correct but was decided to be
-// left out until the behavior of REQUIRE_PROPERTIES is more strictly defined
-// in a deep scanning scenario. For details read conversation in commit
-// https://github.com/jayway/JsonPath/commit/1a72fc078deb16995e323442bfb681bd715ce45a#commitcomment-14616092
-//
-//            if (ctx.options().contains(Option.REQUIRE_PROPERTIES)) {
-//                // Have to require properties defined in path when an indefinite path is evaluated,
-//                // so have to go there and search for it.
-//                return true;
-//            }
-
-            if (! propertyPathToken.isTokenDefinite()) {
-                // It's responsibility of PropertyPathToken code to handle indefinite scenario of properties,
-                // so we'll allow it to do its job.
+            if (alwaysMatch) {
                 return true;
             }
-
-            if (propertyPathToken.isLeaf() && ctx.options().contains(Option.DEFAULT_PATH_LEAF_TO_NULL)) {
-                // In case of DEFAULT_PATH_LEAF_TO_NULL missing properties is not a problem.
-                return true;
+            if (singleProperty != null) {
+                return jsonProvider.getMapValue(model, singleProperty) != JsonProvider.UNDEFINED;
             }
-
-            Collection<String> keys = ctx.jsonProvider().getPropertyKeys(model);
+            Collection<String> keys = jsonProvider.getPropertyKeys(model);
             return keys.containsAll(propertyPathToken.getProperties());
         }
     }

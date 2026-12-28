@@ -6,12 +6,13 @@ package com.jayway.jsonpath.internal.function.numeric;
  * Created by mattg on 6/26/15.
  */
 public class Min extends AbstractAggregation {
-    private Double min = Double.MAX_VALUE;
+    private double min = Double.MAX_VALUE;
 
     @Override
     protected void next(Number value) {
-        if (min > value.doubleValue()) {
-            min = value.doubleValue();
+        double v = value.doubleValue();
+        if (min > v) {
+            min = v;
         }
     }
 
