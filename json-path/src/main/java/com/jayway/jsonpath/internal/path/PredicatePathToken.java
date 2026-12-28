@@ -69,6 +69,22 @@ public class PredicatePathToken extends PathToken {
                 || (p instanceof ExpressionNode en && !en.containsCustomPredicate());
     }
 
+    private boolean canReuseContext() {
+        if (allBuiltIn) {
+            return true;
+        }
+        Predicate single = singlePredicate;
+        if (single != null) {
+            return FilterCompiler.isContextReusable(single);
+        }
+        for (Predicate p : predicates) {
+            if (!FilterCompiler.isContextReusable(p)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     @Override
     public void evaluate(String currentPath, PathRef ref, Object model, EvaluationContextImpl ctx) {
         JsonProvider jp = ctx.jsonProvider();
@@ -84,10 +100,11 @@ public class PredicatePathToken extends PathToken {
         } else if (jp.isArray(model)) {
             Configuration config = ctx.configuration();
             Object rootDoc = ctx.rootDocument();
+            boolean reuseCtx = canReuseContext();
             boolean rawCollections = jp instanceof AbstractJsonProvider ajp && ajp.usesRawCollections();
             if (rawCollections && model instanceof List<?> list && list instanceof RandomAccess) {
                 int size = list.size();
-                if (allBuiltIn) {
+                if (reuseCtx) {
                     PredicateContextImpl predCtx = new PredicateContextImpl(null, rootDoc, config, ctx);
                     for (int idx = 0; idx < size; idx++) {
                         Object idxModel = list.get(idx);
@@ -106,7 +123,7 @@ public class PredicatePathToken extends PathToken {
                 }
             } else {
                 Iterable<?> objects = jp.toIterable(model);
-                if (allBuiltIn) {
+                if (reuseCtx) {
                     PredicateContextImpl predCtx = new PredicateContextImpl(null, rootDoc, config, ctx);
                     int idx = 0;
                     for (Object idxModel : objects) {

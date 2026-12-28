@@ -38,6 +38,10 @@ import static com.jayway.jsonpath.internal.filter.ValueNodes.ValueListNode;
 @SuppressWarnings("unchecked")
 public class Criteria implements Predicate {
 
+    static {
+        com.jayway.jsonpath.internal.filter.FilterCompiler.registerContextReusableChecker(Filter::isPredicateContextReusable);
+    }
+
     private final List<Criteria> criteriaChain;
     private ValueNode left;
     private RelationalOperator criteriaType;
@@ -52,6 +56,16 @@ public class Criteria implements Predicate {
 
     private Criteria(ValueNode left) {
         this(new ArrayList<>(2), left);
+    }
+
+    boolean hasCustomPredicate() {
+        List<Criteria> chain = this.criteriaChain;
+        for (int i = 0, size = chain.size(); i < size; i++) {
+            if (chain.get(i).criteriaType == RelationalOperator.MATCHES) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override

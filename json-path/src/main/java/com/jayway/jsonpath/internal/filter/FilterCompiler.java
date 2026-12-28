@@ -49,13 +49,30 @@ public class FilterCompiler  {
 
     private CharacterIndex filter;
 
+    private static volatile java.util.function.Predicate<Predicate> contextReusableChecker;
+
     public static Filter compile(String filterString) {
         FilterCompiler compiler = new FilterCompiler(filterString);
         return new CompiledFilter(compiler.compile());
     }
 
+    public static void registerContextReusableChecker(java.util.function.Predicate<Predicate> checker) {
+        contextReusableChecker = checker;
+    }
+
     public static boolean isCompiledFilter(Predicate predicate) {
         return predicate instanceof CompiledFilter;
+    }
+
+    public static boolean isContextReusable(Predicate predicate) {
+        if (predicate instanceof CompiledFilter cf) {
+            return !(cf.predicate instanceof ExpressionNode en) || !en.containsCustomPredicate();
+        }
+        if (predicate instanceof ExpressionNode en) {
+            return !en.containsCustomPredicate();
+        }
+        java.util.function.Predicate<Predicate> checker = contextReusableChecker;
+        return checker != null && checker.test(predicate);
     }
 
     private FilterCompiler(String filterString) {
