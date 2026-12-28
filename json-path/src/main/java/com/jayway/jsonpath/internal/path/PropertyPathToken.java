@@ -116,4 +116,9 @@ public class PropertyPathToken extends PathToken {
         }
         return frag;
     }
+
+    @Override
+    PathToken copySingleToken() {
+        return new PropertyPathToken(properties, stringDelimiter.charAt(0));
+    }
 }

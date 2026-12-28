@@ -856,13 +856,18 @@ public interface ValueNodes {
                         }
                     } else {
                         Object doc = path.isRootPath() ? ctx.root() : ctx.item();
-                        if (path instanceof CompiledPath cp && cp.isFastDefinite()) {
-                            res = cp.evaluateDefiniteFast(doc, ctx.configuration(), true, true);
+                        Configuration cfg = ctx.configuration();
+                        if (!cfg.hasEvaluationListeners() && path instanceof CompiledPath cp && cp.isFastDefinite()) {
+                            res = cp.evaluateDefiniteFast(doc, cfg, true, true);
                             if (res == CompiledPath.NOT_FOUND) {
-                                return UNDEFINED;
+                                if (cfg.containsOption(Option.SUPPRESS_EXCEPTIONS)) {
+                                    res = null;
+                                } else {
+                                    return UNDEFINED;
+                                }
                             }
                         } else {
-                            res = path.evaluate(doc, ctx.root(), ctx.configuration()).getValue();
+                            res = path.evaluate(doc, ctx.root(), cfg).getValue();
                         }
                     }
                     JsonProvider jp = ctx.configuration().jsonProvider();

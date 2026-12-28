@@ -145,7 +145,7 @@ public abstract class AbstractJsonProvider implements JsonProvider {
         if (isArray(obj)) {
             return ((List<?>) obj).size();
         } else if (isMap(obj)){
-            return ((Map<?, ?>) obj).size();
+            return (obj instanceof Map<?, ?> map) ? map.size() : getPropertyKeys(obj).size();
         } else if(obj instanceof String s){
             return s.length();
         }

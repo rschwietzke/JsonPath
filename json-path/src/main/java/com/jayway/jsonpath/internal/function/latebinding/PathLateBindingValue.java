@@ -34,10 +34,14 @@ public class PathLateBindingValue implements ILateBindingValue {
         this.path = path;
         this.rootDocument = rootDocument;
         this.configuration = configuration;
-        if (path instanceof CompiledPath cp) {
-            this.result = cp.isFastDefinite()
-                    ? cp.evaluateDefiniteFast(rootDocument, configuration, true, false)
-                    : cp.evaluate(rootDocument, rootDocument, configuration, false, false).getValue();
+        if (path instanceof CompiledPath cp && !configuration.hasEvaluationListeners()) {
+            if (cp.isFastDefinite()) {
+                boolean suppress = configuration.containsOption(com.jayway.jsonpath.Option.SUPPRESS_EXCEPTIONS);
+                Object val = cp.evaluateDefiniteFast(rootDocument, configuration, true, suppress);
+                this.result = (val == CompiledPath.NOT_FOUND) ? null : val;
+            } else {
+                this.result = cp.evaluate(rootDocument, rootDocument, configuration, false, false).getValue();
+            }
         } else {
             this.result = path.evaluate(rootDocument, rootDocument, configuration).getValue();
         }

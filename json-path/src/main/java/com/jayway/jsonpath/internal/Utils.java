@@ -168,22 +168,22 @@ public final class Utils {
         StringBuilder sb = new StringBuilder(len);
         sb.append(str, 0, firstSlash);
         boolean hadSlash = false;
-        int unicodeCount = -1;
-        int unicodeValue = 0;
+        boolean inUnicode = false;
+        StringBuilder unicode = null;
         for (int i = firstSlash; i < len; i++) {
             char ch = str.charAt(i);
-            if (unicodeCount >= 0) {
-                int digit = Character.digit(ch, 16);
-                if (digit < 0) {
-                    throw new JsonPathException("Unable to parse unicode value: " + str.substring(i - unicodeCount, Math.min(len, i - unicodeCount + 4)));
-                }
-                unicodeValue = (unicodeValue << 4) | digit;
-                unicodeCount++;
-                if (unicodeCount == 4) {
-                    sb.append((char) unicodeValue);
-                    unicodeCount = -1;
-                    unicodeValue = 0;
-                    hadSlash = false;
+            if (inUnicode) {
+                unicode.append(ch);
+                if (unicode.length() == 4) {
+                    try {
+                        int value = Integer.parseInt(unicode.toString(), 16);
+                        sb.append((char) value);
+                        unicode.setLength(0);
+                        inUnicode = false;
+                        hadSlash = false;
+                    } catch (NumberFormatException nfe) {
+                        throw new JsonPathException("Unable to parse unicode value: " + unicode, nfe);
+                    }
                 }
                 continue;
             }
@@ -199,8 +199,10 @@ public final class Utils {
                     case 'n' -> sb.append('\n');
                     case 'b' -> sb.append('\b');
                     case 'u' -> {
-                        unicodeCount = 0;
-                        unicodeValue = 0;
+                        if (unicode == null) {
+                            unicode = new StringBuilder(4);
+                        }
+                        inUnicode = true;
                     }
                     default -> sb.append(ch);
                 }

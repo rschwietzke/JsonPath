@@ -84,4 +84,9 @@ public class RootPathToken extends PathToken implements PathTokenAppender {
     public void setTail(PathToken token) {
         this.tail = token;
     }
+
+    @Override
+    PathToken copySingleToken() {
+        return new RootPathToken(rootToken.charAt(0));
+    }
 }

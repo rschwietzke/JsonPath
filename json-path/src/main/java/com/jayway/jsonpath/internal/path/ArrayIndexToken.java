@@ -62,4 +62,9 @@ public class ArrayIndexToken extends ArrayPathToken {
         return arrayIndexOperation.isSingleIndexOperation();
     }
 
+    @Override
+    PathToken copySingleToken() {
+        return new ArrayIndexToken(arrayIndexOperation);
+    }
+
 }

@@ -87,4 +87,16 @@ public class LogicalExpressionNode extends ExpressionNode {
         }
     }
 
+    @Override
+    public boolean containsCustomPredicate() {
+        List<ExpressionNode> ops = this.chain;
+        for (int i = 0, size = ops.size(); i < size; i++) {
+            ExpressionNode op = ops.get(i);
+            if (op != null && op.containsCustomPredicate()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
 }

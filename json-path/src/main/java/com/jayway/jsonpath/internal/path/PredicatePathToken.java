@@ -15,12 +15,11 @@
 package com.jayway.jsonpath.internal.path;
 
 import com.jayway.jsonpath.Configuration;
-import com.jayway.jsonpath.Criteria;
-import com.jayway.jsonpath.Filter;
 import com.jayway.jsonpath.InvalidPathException;
 import com.jayway.jsonpath.Predicate;
 import com.jayway.jsonpath.internal.PathRef;
 import com.jayway.jsonpath.internal.filter.ExpressionNode;
+import com.jayway.jsonpath.internal.filter.FilterCompiler;
 import com.jayway.jsonpath.spi.json.AbstractJsonProvider;
 import com.jayway.jsonpath.spi.json.JsonProvider;
 
@@ -59,8 +58,15 @@ public class PredicatePathToken extends PathToken {
         this.allBuiltIn = builtIn;
     }
 
+    private PredicatePathToken(Predicate[] predicates, Predicate singlePredicate, boolean allBuiltIn) {
+        this.predicates = predicates;
+        this.singlePredicate = singlePredicate;
+        this.allBuiltIn = allBuiltIn;
+    }
+
     private static boolean isBuiltInPredicate(Predicate p) {
-        return p instanceof Filter || p instanceof ExpressionNode || p instanceof Criteria;
+        return FilterCompiler.isCompiledFilter(p)
+                || (p instanceof ExpressionNode en && !en.containsCustomPredicate());
     }
 
     @Override
@@ -173,6 +179,11 @@ public class PredicatePathToken extends PathToken {
     @Override
     public boolean isTokenDefinite() {
         return false;
+    }
+
+    @Override
+    PathToken copySingleToken() {
+        return new PredicatePathToken(predicates, singlePredicate, allBuiltIn);
     }
 
 }

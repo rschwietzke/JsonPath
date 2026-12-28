@@ -113,4 +113,9 @@ public class ArraySliceToken extends ArrayPathToken {
         return false;
     }
 
+    @Override
+    PathToken copySingleToken() {
+        return new ArraySliceToken(operation);
+    }
+
 }

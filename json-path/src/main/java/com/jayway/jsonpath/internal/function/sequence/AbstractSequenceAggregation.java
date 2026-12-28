@@ -25,7 +25,10 @@ public abstract class AbstractSequenceAggregation implements PathFunction {
             int size = jp.length(model);
             int targetIndex = this.targetIndex(ctx, parameters);
             if (targetIndex >= 0) {
-                return jp.unwrap(jp.getArrayIndex(model, targetIndex));
+                if (targetIndex < size) {
+                    return jp.unwrap(jp.getArrayIndex(model, targetIndex));
+                }
+                throw new IndexOutOfBoundsException("Index " + targetIndex + " out of bounds for length " + size);
             } else {
                 int realIndex = size + targetIndex;
                 if (realIndex >= 0 && realIndex < size) {

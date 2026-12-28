@@ -29,6 +29,8 @@ import org.slf4j.LoggerFactory;
 
 import java.util.Collections;
 
+import static com.jayway.jsonpath.internal.Utils.notNull;
+
 public class CompiledPath implements Path {
 
     private static final Logger logger = LoggerFactory.getLogger(CompiledPath.class);
@@ -46,6 +48,7 @@ public class CompiledPath implements Path {
     // If non-null, fastProps[i] != null indicates a property access; fastProps[i] == null indicates an array index access fastIndices[i].
     private final String[] fastProps;
     private final int[] fastIndices;
+    private volatile CompiledPath trailingWildcardPath;
 
     public CompiledPath(RootPathToken root, boolean isRootPath) {
         this.root = invertScannerFunctionRelationship(root);
@@ -95,12 +98,37 @@ public class CompiledPath implements Path {
     }
 
     /**
+     * Returns an immutable {@link CompiledPath} equivalent to this path with a trailing {@link WildcardPathToken}
+     * appended (or {@code this} if the path is just the root token), cached lazily without mutating this path.
+     */
+    public CompiledPath withTrailingWildcard() {
+        if (root.getNext() == null) {
+            return this;
+        }
+        CompiledPath cached = this.trailingWildcardPath;
+        if (cached != null) {
+            return cached;
+        }
+        RootPathToken rootCopy = (RootPathToken) root.copySingleToken();
+        PathToken t = root.getNext();
+        while (t != null) {
+            rootCopy.append(t.copySingleToken());
+            t = t.getNext();
+        }
+        rootCopy.append(new WildcardPathToken());
+        CompiledPath created = new CompiledPath(rootCopy, this.isRootPath);
+        this.trailingWildcardPath = created;
+        return created;
+    }
+
+    /**
      * Zero-allocation fast evaluation for simple definite paths (single-property / single-index chains).
      *
      * @return the resolved value (which may be {@code null} if explicitly null or DEFAULT_PATH_LEAF_TO_NULL),
      *         or {@link #NOT_FOUND} when the path did not match and {@code suppressExceptions} is true.
      */
     public Object evaluateDefiniteFast(Object document, Configuration configuration, boolean unwrap, boolean suppressExceptions) {
+        notNull(configuration, "configuration can not be null");
         JsonProvider jp = configuration.jsonProvider();
         Object current = document;
         String[] props = this.fastProps;
@@ -114,43 +142,26 @@ public class CompiledPath implements Path {
                     if (suppressExceptions) {
                         return NOT_FOUND;
                     }
-                    String m = current == null ? "null" : current.getClass().getName();
-                    throw new PathNotFoundException(
-                            "Expected to find an object with property ['" + prop + "'] in path " + buildEvalPath(i) +
-                            " but found '" + m + "'. This is not a json object according to the JsonProvider: '" +
-                            jp.getClass().getName() + "'.");
+                    return evaluate(document, document, configuration, false, true, true).getValue(unwrap);
                 }
                 Object val = jp.getMapValue(current, prop);
                 if (val == JsonProvider.UNDEFINED) {
-                    if (i == len - 1) {
-                        if (configuration.containsOption(Option.DEFAULT_PATH_LEAF_TO_NULL)) {
-                            current = null;
-                            break;
-                        }
-                        if (suppressExceptions) {
-                            return NOT_FOUND;
-                        }
-                        throw new PathNotFoundException("No results for path: " + toString());
-                    } else {
-                        if (suppressExceptions) {
-                            return NOT_FOUND;
-                        }
-                        throw new PathNotFoundException("Missing property in path " + buildEvalPath(i + 1));
+                    if (i == len - 1 && configuration.containsOption(Option.DEFAULT_PATH_LEAF_TO_NULL)) {
+                        current = null;
+                        break;
                     }
+                    if (suppressExceptions) {
+                        return NOT_FOUND;
+                    }
+                    return evaluate(document, document, configuration, false, true, true).getValue(unwrap);
                 }
                 current = val;
             } else {
-                if (current == null) {
+                if (current == null || !jp.isArray(current)) {
                     if (suppressExceptions) {
                         return NOT_FOUND;
                     }
-                    throw new PathNotFoundException("The path " + buildEvalPath(i) + " is null");
-                }
-                if (!jp.isArray(current)) {
-                    if (suppressExceptions) {
-                        return NOT_FOUND;
-                    }
-                    throw new PathNotFoundException("Filter: [" + indices[i] + "] can only be applied to arrays. Current context is: " + current);
+                    return evaluate(document, document, configuration, false, true, true).getValue(unwrap);
                 }
                 int idx = indices[i];
                 int arrLen = jp.length(current);
@@ -159,7 +170,7 @@ public class CompiledPath implements Path {
                     if (suppressExceptions) {
                         return NOT_FOUND;
                     }
-                    throw new PathNotFoundException("No results for path: " + toString());
+                    return evaluate(document, document, configuration, false, true, true).getValue(unwrap);
                 }
                 current = jp.getArrayIndex(current, effIdx);
             }
@@ -205,20 +216,6 @@ public class CompiledPath implements Path {
             }
         }
         return current != JsonProvider.UNDEFINED;
-    }
-
-    private String buildEvalPath(int upToExclusive) {
-        StringBuilder sb = new StringBuilder(32);
-        sb.append(root.getPathFragment());
-        for (int i = 0; i < upToExclusive; i++) {
-            String prop = fastProps[i];
-            if (prop != null) {
-                sb.append("['").append(prop).append("']");
-            } else {
-                sb.append('[').append(fastIndices[i]).append(']');
-            }
-        }
-        return sb.toString();
     }
 
     @Override
@@ -267,11 +264,15 @@ public class CompiledPath implements Path {
     }
 
     public EvaluationContextImpl evaluate(Object document, Object rootDocument, Configuration configuration, boolean forUpdate, boolean computePaths) {
+        return evaluate(document, rootDocument, configuration, forUpdate, computePaths, true);
+    }
+
+    public EvaluationContextImpl evaluate(Object document, Object rootDocument, Configuration configuration, boolean forUpdate, boolean computePaths, boolean computeValues) {
         if (logger.isDebugEnabled()) {
             logger.debug("Evaluating path: {}", toString());
         }
 
-        EvaluationContextImpl ctx = new EvaluationContextImpl(this, rootDocument, configuration, forUpdate, computePaths);
+        EvaluationContextImpl ctx = new EvaluationContextImpl(this, rootDocument, configuration, forUpdate, computePaths, computeValues);
         try {
             PathRef op = forUpdate ? PathRef.createRoot(rootDocument) : PathRef.NO_OP;
             root.evaluate("", op, document, ctx);
@@ -282,12 +283,12 @@ public class CompiledPath implements Path {
 
     @Override
     public EvaluationContext evaluate(Object document, Object rootDocument, Configuration configuration, boolean forUpdate) {
-        return evaluate(document, rootDocument, configuration, forUpdate, true);
+        return evaluate(document, rootDocument, configuration, forUpdate, true, true);
     }
 
     @Override
     public EvaluationContext evaluate(Object document, Object rootDocument, Configuration configuration){
-        return evaluate(document, rootDocument, configuration, false, true);
+        return evaluate(document, rootDocument, configuration, false, true, true);
     }
 
     @Override

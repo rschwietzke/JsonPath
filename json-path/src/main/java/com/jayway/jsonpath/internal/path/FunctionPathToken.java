@@ -1,6 +1,5 @@
 package com.jayway.jsonpath.internal.path;
 
-import com.jayway.jsonpath.internal.Path;
 import com.jayway.jsonpath.internal.PathRef;
 import com.jayway.jsonpath.internal.function.Parameter;
 import com.jayway.jsonpath.internal.function.PathFunction;
@@ -8,6 +7,8 @@ import com.jayway.jsonpath.internal.function.PathFunctionFactory;
 import com.jayway.jsonpath.internal.function.latebinding.JsonLateBindingValue;
 import com.jayway.jsonpath.internal.function.latebinding.PathLateBindingValue;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -37,8 +38,8 @@ public class FunctionPathToken extends PathToken {
     @Override
     public void evaluate(String currentPath, PathRef parent, Object model, EvaluationContextImpl ctx) {
         PathFunction pathFunction = PathFunctionFactory.newFunction(functionName);
-        evaluateParameters(currentPath, parent, model, ctx);
-        Object result = pathFunction.invoke(currentPath, parent, model, ctx, functionParams);
+        List<Parameter> boundParams = bindParameters(ctx);
+        Object result = pathFunction.invoke(currentPath, parent, model, ctx, boundParams);
         String evalPath = ctx.computePaths() ? currentPath + "." + functionName : null;
         ctx.addResult(evalPath, parent, result);
         if (!isLeaf()) {
@@ -46,26 +47,37 @@ public class FunctionPathToken extends PathToken {
         }
     }
 
-    private void evaluateParameters(String currentPath, PathRef parent, Object model, EvaluationContextImpl ctx) {
-
-        if (null != functionParams) {
-            for (int i = 0, size = functionParams.size(); i < size; i++) {
-                Parameter param = functionParams.get(i);
-                switch (param.getType()) {
-                    case PATH -> {
-                        PathLateBindingValue pathLateBindingValue = new PathLateBindingValue(param.getPath(), ctx.rootDocument(), ctx.configuration());
-                        param.setLateBinding(pathLateBindingValue);
-                        param.setEvaluated(true);
-                    }
-                    case JSON -> {
-                        if (!param.hasEvaluated()) {
-                            param.setLateBinding(new JsonLateBindingValue(ctx.configuration().jsonProvider(), param));
-                            param.setEvaluated(true);
-                        }
-                    }
-                }
-            }
+    private List<Parameter> bindParameters(EvaluationContextImpl ctx) {
+        List<Parameter> params = this.functionParams;
+        if (params == null || params.isEmpty()) {
+            return params;
         }
+        int size = params.size();
+        if (size == 1) {
+            return Collections.singletonList(bindSingleParameter(params.get(0), ctx));
+        }
+        List<Parameter> bound = new ArrayList<>(size);
+        for (int i = 0; i < size; i++) {
+            bound.add(bindSingleParameter(params.get(i), ctx));
+        }
+        return bound;
+    }
+
+    private static Parameter bindSingleParameter(Parameter template, EvaluationContextImpl ctx) {
+        return switch (template.getType()) {
+            case PATH -> {
+                Parameter copy = new Parameter(template.getPath());
+                copy.setLateBinding(new PathLateBindingValue(template.getPath(), ctx.rootDocument(), ctx.configuration()));
+                copy.setEvaluated(true);
+                yield copy;
+            }
+            case JSON -> {
+                Parameter copy = new Parameter(template.getJson());
+                copy.setLateBinding(new JsonLateBindingValue(ctx.configuration().jsonProvider(), template));
+                copy.setEvaluated(true);
+                yield copy;
+            }
+        };
     }
 
     /**
@@ -92,7 +104,13 @@ public class FunctionPathToken extends PathToken {
     public List<Parameter> getParameters() {
         return this.functionParams;
     }
+
     public String getFunctionName() {
         return this.functionName;
+    }
+
+    @Override
+    PathToken copySingleToken() {
+        return new FunctionPathToken(functionName, functionParams);
     }
 }

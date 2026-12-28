@@ -298,7 +298,7 @@ public class JacksonJsonNodeJsonProvider extends AbstractJsonProvider {
 
     @Override
     public boolean supportsDirectDefiniteRead() {
-        return true;
+        return getClass() == JacksonJsonNodeJsonProvider.class;
     }
 
     @Override

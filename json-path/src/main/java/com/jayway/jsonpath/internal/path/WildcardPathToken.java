@@ -109,4 +109,9 @@ public class WildcardPathToken extends PathToken {
     public String getPathFragment() {
         return "[*]";
     }
+
+    @Override
+    PathToken copySingleToken() {
+        return new WildcardPathToken();
+    }
 }

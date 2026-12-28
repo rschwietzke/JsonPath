@@ -89,8 +89,11 @@ public class JakartaJsonProvider extends AbstractJsonProvider {
 
   private Object parse(Reader jsonInput) {
     try (JsonReader jsonReader = defaultJsonProvider.createReader(jsonInput)) {
-        JsonStructure jsonStruct = jsonReader.read();
-        return mutableJson ? proxyAll(jsonStruct) : jsonStruct;
+        JsonValue jsonVal = jsonReader.readValue();
+        if (jsonVal instanceof JsonStructure jsonStruct) {
+            return mutableJson ? proxyAll(jsonStruct) : jsonStruct;
+        }
+        return unwrap(jsonVal);
     } catch (JsonParsingException e) {
         throw new InvalidJsonException(e);
     }

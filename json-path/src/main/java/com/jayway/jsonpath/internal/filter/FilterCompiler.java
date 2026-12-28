@@ -54,6 +54,10 @@ public class FilterCompiler  {
         return new CompiledFilter(compiler.compile());
     }
 
+    public static boolean isCompiledFilter(Predicate predicate) {
+        return predicate instanceof CompiledFilter;
+    }
+
     private FilterCompiler(String filterString) {
         filter = new CharacterIndex(filterString);
         filter.trim();

@@ -63,7 +63,7 @@ public class RelationalExpressionNode extends ExpressionNode {
                 mode = FAST_EXISTS;
                 rBool = bn.getBoolean();
             } else if (!lp.isExistsCheck()) {
-                if (right instanceof ValueNodes.NumberNode nn && isNumericFastOp(relationalOperator)) {
+                if (right instanceof ValueNodes.NumberNode nn && nn.getNumber() != null && isNumericFastOp(relationalOperator)) {
                     mode = FAST_NUMBER;
                     rNum = nn;
                 } else if (right instanceof ValueNodes.StringNode sn && isEqualityOp(relationalOperator)) {
@@ -104,6 +104,26 @@ public class RelationalExpressionNode extends ExpressionNode {
         if (logger.isTraceEnabled()) {
             logger.trace("ExpressionNode {}", toString());
         }
+    }
+
+    public boolean matchesOperands(ValueNode l, RelationalOperator op, ValueNode r) {
+        return this.left == l && this.relationalOperator == op && this.right == r;
+    }
+
+    @Override
+    public boolean containsCustomPredicate() {
+        return relationalOperator == RelationalOperator.MATCHES;
+    }
+
+    private static boolean isPlainString(String s) {
+        if (s.isEmpty()) {
+            return true;
+        }
+        char c0 = s.charAt(0);
+        if (c0 <= ' ' || c0 == '@' || c0 == '$' || c0 == '[' || c0 == '{' || c0 == '\'' || c0 == '"') {
+            return false;
+        }
+        return s.indexOf('\\') == -1;
     }
 
     private static boolean isNumericFastOp(RelationalOperator op) {
@@ -155,106 +175,111 @@ public class RelationalExpressionNode extends ExpressionNode {
 
     @Override
     public boolean apply(PredicateContext ctx) {
-        switch (fastMode) {
-            case FAST_EXISTS -> {
-                boolean exists = leftFastPath.evaluateDefiniteExists(ctx.item(), ctx.configuration().jsonProvider());
-                return exists == rightBoolean;
-            }
-            case FAST_NUMBER -> {
-                Object val = evalLeftRaw(ctx);
-                if (val instanceof Number n) {
-                    return applyComparison(rightNumber.compareLeftNumberToThis(n), relationalOperator);
+        if (fastMode != FAST_NONE && !ctx.configuration().hasEvaluationListeners()) {
+            switch (fastMode) {
+                case FAST_EXISTS -> {
+                    boolean exists = leftFastPath.evaluateDefiniteExists(ctx.item(), ctx.configuration().jsonProvider());
+                    return exists == rightBoolean;
                 }
-                if (val == CompiledPath.NOT_FOUND) {
-                    return relationalOperator == RelationalOperator.NE || relationalOperator == RelationalOperator.TSNE;
-                }
-                if (val instanceof String && (relationalOperator == RelationalOperator.EQ || relationalOperator == RelationalOperator.NE)) {
-                    // Fall back to standard evaluator for string-to-number cross-type equality semantics
-                    break;
-                }
-                return relationalOperator == RelationalOperator.NE || relationalOperator == RelationalOperator.TSNE;
-            }
-            case FAST_STRING_EQ -> {
-                Object val = evalLeftRaw(ctx);
-                if (val instanceof String s) {
-                    boolean eq = s.equals(rightString);
-                    return (relationalOperator == RelationalOperator.EQ || relationalOperator == RelationalOperator.TSEQ) ? eq : !eq;
-                }
-                if (val == CompiledPath.NOT_FOUND) {
-                    return relationalOperator == RelationalOperator.NE || relationalOperator == RelationalOperator.TSNE;
-                }
-                if (val instanceof Number && (relationalOperator == RelationalOperator.EQ || relationalOperator == RelationalOperator.NE)) {
-                    break;
-                }
-                return relationalOperator == RelationalOperator.NE || relationalOperator == RelationalOperator.TSNE;
-            }
-            case FAST_BOOLEAN_EQ -> {
-                Object val = evalLeftRaw(ctx);
-                if (val instanceof Boolean b) {
-                    boolean eq = (b == rightBoolean);
-                    return (relationalOperator == RelationalOperator.EQ || relationalOperator == RelationalOperator.TSEQ) ? eq : !eq;
-                }
-                return relationalOperator == RelationalOperator.NE || relationalOperator == RelationalOperator.TSNE;
-            }
-            case FAST_REGEX -> {
-                Object val = evalLeftRaw(ctx);
-                if (val instanceof String s) {
-                    if (ctx instanceof PredicateContextImpl impl) {
-                        return impl.matchesPattern(rightPattern, s);
+                case FAST_NUMBER -> {
+                    Object val = evalLeftRaw(ctx);
+                    if (val instanceof Number n) {
+                        return applyComparison(rightNumber.compareLeftNumberToThis(n), relationalOperator);
                     }
-                    return rightPattern.matcher(s).matches();
+                    if (val == CompiledPath.NOT_FOUND) {
+                        return relationalOperator == RelationalOperator.NE || relationalOperator == RelationalOperator.TSNE;
+                    }
+                    if (val instanceof String && (relationalOperator == RelationalOperator.EQ || relationalOperator == RelationalOperator.NE)) {
+                        // Fall back to standard evaluator for string-to-number cross-type equality semantics
+                        break;
+                    }
+                    return relationalOperator == RelationalOperator.NE || relationalOperator == RelationalOperator.TSNE;
                 }
-                // Non-string (array, number, boolean, null, undefined) falls through to standard RegexpEvaluator
-                break;
-            }
-            case FAST_IN_STRINGS -> {
-                Object val = evalLeftRaw(ctx);
-                if (val instanceof String s) {
-                    ValueNodes.ValueListNode vln;
-                    if (right instanceof ValueNodes.JsonNode jn) {
-                        ValueNode vn = jn.asValueListNode(ctx);
-                        if (vn.isUndefinedNode()) {
-                            return relationalOperator == RelationalOperator.NIN;
+                case FAST_STRING_EQ -> {
+                    Object val = evalLeftRaw(ctx);
+                    if (val instanceof String s) {
+                        boolean eq = s.equals(rightString);
+                        return (relationalOperator == RelationalOperator.EQ || relationalOperator == RelationalOperator.TSEQ) ? eq : !eq;
+                    }
+                    if (val == CompiledPath.NOT_FOUND) {
+                        return relationalOperator == RelationalOperator.NE || relationalOperator == RelationalOperator.TSNE;
+                    }
+                    if (val instanceof Number && (relationalOperator == RelationalOperator.EQ || relationalOperator == RelationalOperator.NE)) {
+                        break;
+                    }
+                    return relationalOperator == RelationalOperator.NE || relationalOperator == RelationalOperator.TSNE;
+                }
+                case FAST_BOOLEAN_EQ -> {
+                    Object val = evalLeftRaw(ctx);
+                    if (val instanceof Boolean b) {
+                        boolean eq = (b == rightBoolean);
+                        return (relationalOperator == RelationalOperator.EQ || relationalOperator == RelationalOperator.TSEQ) ? eq : !eq;
+                    }
+                    return relationalOperator == RelationalOperator.NE || relationalOperator == RelationalOperator.TSNE;
+                }
+                case FAST_REGEX -> {
+                    Object val = evalLeftRaw(ctx);
+                    if (val instanceof String s) {
+                        if (ctx instanceof PredicateContextImpl impl) {
+                            return impl.matchesPattern(rightPattern, s);
                         }
-                        vln = vn.asValueListNode();
-                    } else {
-                        vln = (ValueNodes.ValueListNode) right;
+                        return rightPattern.matcher(s).matches();
                     }
-                    Set<String> stringSet = vln.getAllStringsSet();
-                    if (stringSet != null) {
-                        boolean contains = stringSet.contains(s);
-                        return relationalOperator == RelationalOperator.IN ? contains : !contains;
-                    }
+                    // Non-string (array, number, boolean, null, undefined) falls through to standard RegexpEvaluator
+                    break;
                 }
-                break;
-            }
-            case FAST_CONTAINS_STRING -> {
-                Object val = evalLeftRaw(ctx);
-                if (val instanceof String s) {
-                    return s.contains(rightString);
-                }
-                if (val instanceof List<?> list
-                        && ctx.configuration().jsonProvider() instanceof com.jayway.jsonpath.spi.json.AbstractJsonProvider ajp
-                        && ajp.usesRawCollections()) {
-                    boolean hasNumber = false;
-                    for (int i = 0, size = list.size(); i < size; i++) {
-                        Object elem = list.get(i);
-                        if (elem instanceof String es) {
-                            if (es.equals(rightString)) {
-                                return true;
+                case FAST_IN_STRINGS -> {
+                    Object val = evalLeftRaw(ctx);
+                    if (val instanceof String s) {
+                        ValueNodes.ValueListNode vln;
+                        if (right instanceof ValueNodes.JsonNode jn) {
+                            ValueNode vn = jn.asValueListNode(ctx);
+                            if (vn.isUndefinedNode()) {
+                                return relationalOperator == RelationalOperator.NIN;
                             }
-                        } else if (elem instanceof Number) {
-                            hasNumber = true;
+                            vln = vn.asValueListNode();
+                        } else {
+                            vln = (ValueNodes.ValueListNode) right;
+                        }
+                        Set<String> stringSet = vln.getAllStringsSet();
+                        if (stringSet != null) {
+                            boolean contains = stringSet.contains(s);
+                            return relationalOperator == RelationalOperator.IN ? contains : !contains;
                         }
                     }
-                    if (!hasNumber) {
+                    break;
+                }
+                case FAST_CONTAINS_STRING -> {
+                    Object val = evalLeftRaw(ctx);
+                    if (val instanceof String s) {
+                        return s.contains(rightString);
+                    }
+                    if (val instanceof List<?> list
+                            && ctx.configuration().jsonProvider() instanceof com.jayway.jsonpath.spi.json.AbstractJsonProvider ajp
+                            && ajp.usesRawCollections()) {
+                        boolean matched = false;
+                        boolean allSafe = true;
+                        for (int i = 0, size = list.size(); i < size; i++) {
+                            Object elem = list.get(i);
+                            if (elem instanceof String es && isPlainString(es)) {
+                                if (!matched && es.equals(rightString)) {
+                                    matched = true;
+                                }
+                            } else if (elem == null || elem instanceof Boolean) {
+                                // Safe: converts to NullNode/BooleanNode without throwing and never equals StringNode
+                            } else {
+                                allSafe = false;
+                                break;
+                            }
+                        }
+                        if (allSafe) {
+                            return matched;
+                        }
+                    } else if (val == CompiledPath.NOT_FOUND || val == null) {
                         return false;
                     }
-                } else if (val == CompiledPath.NOT_FOUND || val == null) {
-                    return false;
+                    break;
                 }
-                break;
-            }
             case FAST_PATH_VS_PATH -> {
                 Object lVal = evalPathRaw(leftFastPath, leftIsRootPath, ctx);
                 Object rVal = evalPathRaw(rightFastPath, rightIsRootPath, ctx);
@@ -289,7 +314,8 @@ public class RelationalExpressionNode extends ExpressionNode {
                 }
                 break;
             }
-            default -> {
+                default -> {
+                }
             }
         }
 

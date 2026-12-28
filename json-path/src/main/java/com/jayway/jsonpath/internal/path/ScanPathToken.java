@@ -133,17 +133,18 @@ public class ScanPathToken extends PathToken {
             } else {
                 PathToken next = pt.next();
                 int prevUpstreamIdx = ctx.upstreamArrayIndex();
+                PathToken prevUpstreamTarget = ctx.upstreamArrayTarget();
                 try {
                     Iterable<?> models = jp.toIterable(model);
                     int idx = 0;
                     for (Object evalModel : models) {
                         String evalPath = computePaths ? currentPath + "[" + idx + "]" : null;
-                        ctx.setUpstreamArrayIndex(idx);
+                        ctx.setUpstreamArrayIndex(idx, next);
                         next.evaluate(evalPath, parent, evalModel, ctx);
                         idx++;
                     }
                 } finally {
-                    ctx.setUpstreamArrayIndex(prevUpstreamIdx);
+                    ctx.setUpstreamArrayIndex(prevUpstreamIdx, prevUpstreamTarget);
                 }
             }
         }
@@ -222,6 +223,11 @@ public class ScanPathToken extends PathToken {
     @Override
     public String getPathFragment() {
         return "..";
+    }
+
+    @Override
+    PathToken copySingleToken() {
+        return new ScanPathToken();
     }
 
     private interface Predicate {

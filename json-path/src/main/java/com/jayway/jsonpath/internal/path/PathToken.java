@@ -75,11 +75,8 @@ public abstract class PathToken {
         }
         PathRef pathRef = ctx.forUpdate() ? PathRef.create(model, property) : PathRef.NO_OP;
         if (isLeaf()) {
-            int upIdx = ctx.upstreamArrayIndex();
-            if (upIdx == -1) {
-                upIdx = upstreamArrayIndex;
-            }
-            if (upIdx == -1 || matchesUpstreamArrayIndex(ctx, upIdx)) {
+            int upIdx = (ctx.upstreamArrayTarget() == this) ? ctx.upstreamArrayIndex() : upstreamArrayIndex;
+            if (upIdx == -1 || matchesUpstreamArrayIndex(upIdx)) {
                 ctx.addResult(evalPath, pathRef, propertyVal);
             }
         } else {
@@ -87,10 +84,12 @@ public abstract class PathToken {
         }
     }
 
-    private static boolean matchesUpstreamArrayIndex(EvaluationContextImpl ctx, int upIdx) {
-        String fragment = ctx.getRoot().getTail().prev().getPathFragment();
-        String idx = "[" + upIdx + "]";
-        return fragment.equals(idx);
+    private boolean matchesUpstreamArrayIndex(int upIdx) {
+        PathToken previous = prev();
+        if (previous == null) {
+            return true;
+        }
+        return previous.getPathFragment().equals("[" + upIdx + "]");
     }
 
     void handleObjectProperty(String currentPath, Object model, EvaluationContextImpl ctx, List<String> properties) {
@@ -238,4 +237,6 @@ public abstract class PathToken {
     public PathToken getNext() {
         return this.next;
     }
+
+    abstract PathToken copySingleToken();
 }

@@ -81,6 +81,8 @@ public class PredicateContextImpl implements Predicate.PredicateContext {
     }
 
     public Object evaluate(Path path){
+        boolean suppress = configuration.containsOption(com.jayway.jsonpath.Option.SUPPRESS_EXCEPTIONS);
+        boolean noListeners = !configuration.hasEvaluationListeners();
         if (path.isRootPath()) {
             HashMap<Path, Object> cache = getOrCreateCache();
             Object cached = cache.getOrDefault(path, NOT_CACHED);
@@ -91,16 +93,20 @@ public class PredicateContextImpl implements Predicate.PredicateContext {
                 return cached;
             }
             Object result;
-            if (path instanceof CompiledPath cp && cp.isFastDefinite()) {
-                result = cp.evaluateDefiniteFast(rootDocument, configuration, true, false);
+            if (noListeners && path instanceof CompiledPath cp && cp.isFastDefinite()) {
+                result = cp.evaluateDefiniteFast(rootDocument, configuration, true, suppress);
+                if (result == CompiledPath.NOT_FOUND) {
+                    result = null;
+                }
             } else {
                 result = path.evaluate(rootDocument, rootDocument, configuration).getValue();
             }
             cache.put(path, result);
             return result;
         } else {
-            if (path instanceof CompiledPath cp && cp.isFastDefinite()) {
-                return cp.evaluateDefiniteFast(contextDocument, configuration, true, false);
+            if (noListeners && path instanceof CompiledPath cp && cp.isFastDefinite()) {
+                Object result = cp.evaluateDefiniteFast(contextDocument, configuration, true, suppress);
+                return result == CompiledPath.NOT_FOUND ? null : result;
             }
             return path.evaluate(contextDocument, rootDocument, configuration).getValue();
         }
@@ -108,9 +114,12 @@ public class PredicateContextImpl implements Predicate.PredicateContext {
 
     /**
      * Evaluates a path without throwing {@link com.jayway.jsonpath.PathNotFoundException} for simple definite paths;
-     * returns {@link CompiledPath#NOT_FOUND} when absent.
+     * returns {@link CompiledPath#NOT_FOUND} when absent (or {@code null} when {@link com.jayway.jsonpath.Option#SUPPRESS_EXCEPTIONS}
+     * is enabled, matching {@link EvaluationContextImpl#getValue()}).
      */
     public Object evaluateOrUndefined(Path path) {
+        boolean suppress = configuration.containsOption(com.jayway.jsonpath.Option.SUPPRESS_EXCEPTIONS);
+        boolean noListeners = !configuration.hasEvaluationListeners();
         if (path.isRootPath()) {
             HashMap<Path, Object> cache = getOrCreateCache();
             Object cached = cache.getOrDefault(path, NOT_CACHED);
@@ -121,25 +130,33 @@ public class PredicateContextImpl implements Predicate.PredicateContext {
                 return cached;
             }
             Object result;
-            if (path instanceof CompiledPath cp && cp.isFastDefinite()) {
+            if (noListeners && path instanceof CompiledPath cp && cp.isFastDefinite()) {
                 result = cp.evaluateDefiniteFast(rootDocument, configuration, true, true);
-            } else if (path instanceof CompiledPath cp) {
+            } else if (noListeners && path instanceof CompiledPath cp) {
                 result = cp.evaluate(rootDocument, rootDocument, configuration, false, false).getValue();
             } else {
                 result = path.evaluate(rootDocument, rootDocument, configuration).getValue();
+            }
+            if (result == CompiledPath.NOT_FOUND && suppress) {
+                result = null;
             }
             if (result != CompiledPath.NOT_FOUND) {
                 cache.put(path, result);
             }
             return result;
         } else {
-            if (path instanceof CompiledPath cp && cp.isFastDefinite()) {
-                return cp.evaluateDefiniteFast(contextDocument, configuration, true, true);
+            Object result;
+            if (noListeners && path instanceof CompiledPath cp && cp.isFastDefinite()) {
+                result = cp.evaluateDefiniteFast(contextDocument, configuration, true, true);
+            } else if (noListeners && path instanceof CompiledPath cp) {
+                result = cp.evaluate(contextDocument, rootDocument, configuration, false, false).getValue();
+            } else {
+                result = path.evaluate(contextDocument, rootDocument, configuration).getValue();
             }
-            if (path instanceof CompiledPath cp) {
-                return cp.evaluate(contextDocument, rootDocument, configuration, false, false).getValue();
+            if (result == CompiledPath.NOT_FOUND && suppress) {
+                return null;
             }
-            return path.evaluate(contextDocument, rootDocument, configuration).getValue();
+            return result;
         }
     }
 

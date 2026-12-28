@@ -16,6 +16,7 @@ package com.jayway.jsonpath.spi.cache;
 
 import com.jayway.jsonpath.JsonPath;
 
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -54,6 +55,8 @@ public class LRUCache implements Cache {
 
     @Override
     public void put(String key, JsonPath value) {
+        Objects.requireNonNull(key, "key can not be null");
+        Objects.requireNonNull(value, "value can not be null");
         if (limit <= 0) {
             return;
         }

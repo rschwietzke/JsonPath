@@ -7,7 +7,6 @@ import com.jayway.jsonpath.spi.json.JsonSmartJsonProvider;
 import com.jayway.jsonpath.spi.mapper.JsonSmartMappingProvider;
 import com.jayway.jsonpath.spi.mapper.MappingProvider;
 
-import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Set;
 
@@ -17,7 +16,6 @@ public final class DefaultsImpl implements Defaults {
 
   private final JsonProvider jsonProvider = new JsonSmartJsonProvider();
   private final MappingProvider mappingProvider = new JsonSmartMappingProvider();
-  private final Set<Option> options = Collections.unmodifiableSet(EnumSet.noneOf(Option.class));
 
   @Override
   public JsonProvider jsonProvider() {
@@ -26,7 +24,7 @@ public final class DefaultsImpl implements Defaults {
 
   @Override
   public Set<Option> options() {
-    return options;
+    return EnumSet.noneOf(Option.class);
   }
 
   @Override

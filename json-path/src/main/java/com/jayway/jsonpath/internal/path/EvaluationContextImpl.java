@@ -55,6 +55,7 @@ public class EvaluationContextImpl implements EvaluationContext {
     private final boolean hasEvaluationListeners;
     private int resultIndex = 0;
     private int upstreamArrayIndex = -1;
+    private PathToken upstreamArrayTarget = null;
 
 
     public RootPathToken getRoot(){
@@ -62,10 +63,14 @@ public class EvaluationContextImpl implements EvaluationContext {
     }
 
     public EvaluationContextImpl(Path path, Object rootDocument, Configuration configuration, boolean forUpdate) {
-        this(path, rootDocument, configuration, forUpdate, true);
+        this(path, rootDocument, configuration, forUpdate, true, true);
     }
 
     public EvaluationContextImpl(Path path, Object rootDocument, Configuration configuration, boolean forUpdate, boolean computePaths) {
+        this(path, rootDocument, configuration, forUpdate, computePaths, true);
+    }
+
+    public EvaluationContextImpl(Path path, Object rootDocument, Configuration configuration, boolean forUpdate, boolean computePaths, boolean computeValues) {
         notNull(path, "path can not be null");
         notNull(rootDocument, "root can not be null");
         notNull(configuration, "configuration can not be null");
@@ -76,7 +81,7 @@ public class EvaluationContextImpl implements EvaluationContext {
         this.jsonProvider = configuration.jsonProvider();
         this.hasEvaluationListeners = configuration.hasEvaluationListeners();
         this.computePaths = computePaths || this.hasEvaluationListeners;
-        this.computeValues = !(this.computePaths && !forUpdate && !this.hasEvaluationListeners && configuration.containsOption(Option.AS_PATH_LIST));
+        this.computeValues = computeValues || forUpdate || this.hasEvaluationListeners;
         this.valueResult = this.computeValues ? this.jsonProvider.createArray() : null;
         this.pathResult = this.computePaths ? this.jsonProvider.createArray() : null;
         this.updateOperations = forUpdate ? new ArrayList<>() : null;
@@ -112,8 +117,13 @@ public class EvaluationContextImpl implements EvaluationContext {
         return upstreamArrayIndex;
     }
 
-    void setUpstreamArrayIndex(int idx) {
+    PathToken upstreamArrayTarget() {
+        return upstreamArrayTarget;
+    }
+
+    void setUpstreamArrayIndex(int idx, PathToken target) {
         this.upstreamArrayIndex = idx;
+        this.upstreamArrayTarget = target;
     }
 
     void ensureResultCapacity(int additional) {
@@ -220,7 +230,7 @@ public class EvaluationContextImpl implements EvaluationContext {
     @Override
     public List<String> getPathList() {
         if (resultIndex == 0 || pathResult == null) {
-            return Collections.emptyList();
+            return new ArrayList<>(0);
         }
         List<String> res = new ArrayList<>(resultIndex);
         Iterable<?> objects = jsonProvider.toIterable(pathResult);

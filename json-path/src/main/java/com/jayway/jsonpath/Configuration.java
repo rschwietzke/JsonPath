@@ -63,15 +63,15 @@ public class Configuration {
         notNull(evaluationListeners, "evaluationListeners can not be null");
         this.jsonProvider = jsonProvider;
         this.mappingProvider = mappingProvider;
-        this.options = options.isEmpty() ? Collections.emptySet() : Collections.unmodifiableSet(options);
+        this.options = options.isEmpty() ? Collections.emptySet() : Collections.unmodifiableSet(EnumSet.copyOf(options));
         int mask = 0;
-        for (Option option : options) {
+        for (Option option : this.options) {
             mask |= (1 << option.ordinal());
         }
         this.optionMask = mask;
         this.hasEvaluationListeners = !evaluationListeners.isEmpty();
         this.evaluationListeners = this.hasEvaluationListeners
-                ? Collections.unmodifiableCollection(evaluationListeners)
+                ? List.copyOf(evaluationListeners)
                 : Collections.emptyList();
     }
 

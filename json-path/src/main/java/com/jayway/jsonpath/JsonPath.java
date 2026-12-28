@@ -171,6 +171,8 @@ public class JsonPath {
      */
     @SuppressWarnings("unchecked")
     public <T> T read(Object jsonObject, Configuration configuration) {
+        notNull(jsonObject, "json can not be null");
+        notNull(configuration, "configuration can not be null");
         boolean optAsPathList = configuration.containsOption(AS_PATH_LIST);
         boolean optAlwaysReturnList = configuration.containsOption(Option.ALWAYS_RETURN_LIST);
         boolean optSuppressExceptions = configuration.containsOption(Option.SUPPRESS_EXCEPTIONS);
@@ -182,13 +184,13 @@ public class JsonPath {
                 }
                 throw new JsonPathException("Options " + AS_PATH_LIST + " and " + ALWAYS_RETURN_LIST + " are not allowed when using path functions!");
             }
-            EvaluationContextImpl evaluationContext = evaluateForRead(jsonObject, configuration, false);
+            EvaluationContextImpl evaluationContext = evaluateForRead(jsonObject, configuration, false, true);
             if (optSuppressExceptions && evaluationContext.isEmpty()) {
                 return (T) (path.isDefinite() ? null : configuration.jsonProvider().createArray());
             }
             return evaluationContext.getValue(true);
         } else if (optAsPathList) {
-            EvaluationContextImpl evaluationContext = evaluateForRead(jsonObject, configuration, true);
+            EvaluationContextImpl evaluationContext = evaluateForRead(jsonObject, configuration, true, false);
             if (optSuppressExceptions && evaluationContext.isEmpty()) {
                 return (T) configuration.jsonProvider().createArray();
             }
@@ -213,7 +215,7 @@ public class JsonPath {
                 }
             }
 
-            EvaluationContextImpl evaluationContext = evaluateForRead(jsonObject, configuration, false);
+            EvaluationContextImpl evaluationContext = evaluateForRead(jsonObject, configuration, false, true);
             if (optSuppressExceptions && evaluationContext.isEmpty()) {
                 if (optAlwaysReturnList) {
                     return (T) configuration.jsonProvider().createArray();
@@ -232,9 +234,16 @@ public class JsonPath {
         }
     }
 
-    private EvaluationContextImpl evaluateForRead(Object jsonObject, Configuration configuration, boolean computePaths) {
+    private EvaluationContextImpl evaluateForRead(Object jsonObject, Configuration configuration, boolean computePaths, boolean computeValues) {
         if (path instanceof CompiledPath cp) {
-            return cp.evaluate(jsonObject, jsonObject, configuration, false, computePaths);
+            if (!computePaths) {
+                try {
+                    return cp.evaluate(jsonObject, jsonObject, configuration, false, false, computeValues);
+                } catch (PathNotFoundException e) {
+                    return cp.evaluate(jsonObject, jsonObject, configuration, false, true, computeValues);
+                }
+            }
+            return cp.evaluate(jsonObject, jsonObject, configuration, false, true, computeValues);
         }
         return (EvaluationContextImpl) path.evaluate(jsonObject, jsonObject, configuration);
     }

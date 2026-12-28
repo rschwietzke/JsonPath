@@ -37,12 +37,14 @@ public class GsonJsonProvider extends AbstractJsonProvider {
 
     private static final JsonParser PARSER = new JsonParser();
     private final Gson gson;
+    private final boolean defaultGson;
 
     /**
      * Initializes the {@code GsonJsonProvider} using the default {@link Gson} object.
      */
     public GsonJsonProvider() {
-        this(new Gson());
+        this.gson = new Gson();
+        this.defaultGson = true;
     }
 
     /**
@@ -52,6 +54,7 @@ public class GsonJsonProvider extends AbstractJsonProvider {
      */
     public GsonJsonProvider(final Gson gson) {
         this.gson = gson;
+        this.defaultGson = false;
     }
 
     public Object unwrap(final Object o) {
@@ -272,14 +275,26 @@ public class GsonJsonProvider extends AbstractJsonProvider {
         if (o instanceof JsonElement je) {
             return je;
         }
-        if (o instanceof String s) {
-            return new JsonPrimitive(s);
-        }
-        if (o instanceof Number n) {
-            return new JsonPrimitive(n);
-        }
-        if (o instanceof Boolean b) {
-            return new JsonPrimitive(b);
+        if (defaultGson) {
+            if (o instanceof String s) {
+                return new JsonPrimitive(s);
+            }
+            if (o instanceof Boolean b) {
+                return new JsonPrimitive(b);
+            }
+            if (o instanceof Number n) {
+                if (n instanceof Double d) {
+                    if (Double.isFinite(d)) {
+                        return new JsonPrimitive(d);
+                    }
+                } else if (n instanceof Float f) {
+                    if (Float.isFinite(f)) {
+                        return new JsonPrimitive(f);
+                    }
+                } else {
+                    return new JsonPrimitive(n);
+                }
+            }
         }
         return gson.toJsonTree(o);
     }

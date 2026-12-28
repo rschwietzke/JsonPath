@@ -21,4 +21,8 @@ public abstract class ExpressionNode implements Predicate {
             }
         }
     }
+
+    public boolean containsCustomPredicate() {
+        return false;
+    }
 }

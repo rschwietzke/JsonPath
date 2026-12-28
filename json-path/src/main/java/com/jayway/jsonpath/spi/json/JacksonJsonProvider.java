@@ -120,12 +120,12 @@ public class JacksonJsonProvider extends AbstractJsonProvider {
 
     @Override
     public boolean usesRawCollections() {
-        return true;
+        return getClass() == JacksonJsonProvider.class;
     }
 
     @Override
     public boolean supportsDirectDefiniteRead() {
-        return true;
+        return getClass() == JacksonJsonProvider.class;
     }
 
     @Override

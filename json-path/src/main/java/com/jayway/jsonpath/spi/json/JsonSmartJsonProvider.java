@@ -96,12 +96,12 @@ public class JsonSmartJsonProvider extends AbstractJsonProvider {
 
     @Override
     public boolean usesRawCollections() {
-        return true;
+        return getClass() == JsonSmartJsonProvider.class;
     }
 
     @Override
     public boolean supportsDirectDefiniteRead() {
-        return true;
+        return getClass() == JsonSmartJsonProvider.class;
     }
 
     @Override

@@ -67,7 +67,7 @@ public class Criteria implements Predicate {
 
     private RelationalExpressionNode getExpressionNode() {
         RelationalExpressionNode node = this.cachedExpressionNode;
-        if (node == null) {
+        if (node == null || !node.matchesOperands(this.left, this.criteriaType, this.right)) {
             node = new RelationalExpressionNode(this.left, this.criteriaType, this.right);
             this.cachedExpressionNode = node;
         }
