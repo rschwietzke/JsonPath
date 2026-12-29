@@ -282,18 +282,15 @@ public class GsonJsonProvider extends AbstractJsonProvider {
             if (o instanceof Boolean b) {
                 return new JsonPrimitive(b);
             }
-            if (o instanceof Number n) {
-                if (n instanceof Double d) {
-                    if (Double.isFinite(d)) {
-                        return new JsonPrimitive(d);
-                    }
-                } else if (n instanceof Float f) {
-                    if (Float.isFinite(f)) {
-                        return new JsonPrimitive(f);
-                    }
-                } else {
-                    return new JsonPrimitive(n);
-                }
+            if (o instanceof Integer || o instanceof Long || o instanceof Short || o instanceof Byte
+                    || o instanceof BigInteger || o instanceof BigDecimal) {
+                return new JsonPrimitive((Number) o);
+            }
+            if (o instanceof Double d && Double.isFinite(d)) {
+                return new JsonPrimitive(d);
+            }
+            if (o instanceof Float f && Float.isFinite(f)) {
+                return new JsonPrimitive(f);
             }
         }
         return gson.toJsonTree(o);

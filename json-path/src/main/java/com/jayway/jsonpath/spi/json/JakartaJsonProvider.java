@@ -93,7 +93,7 @@ public class JakartaJsonProvider extends AbstractJsonProvider {
         if (jsonVal instanceof JsonStructure jsonStruct) {
             return mutableJson ? proxyAll(jsonStruct) : jsonStruct;
         }
-        return unwrap(jsonVal);
+        return jsonVal;
     } catch (JsonParsingException e) {
         throw new InvalidJsonException(e);
     }

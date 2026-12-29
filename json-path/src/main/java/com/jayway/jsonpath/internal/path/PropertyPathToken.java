@@ -78,7 +78,7 @@ public class PropertyPathToken extends PathToken {
                 throw new PathNotFoundException(String.format(
                         "Expected to find an object with property %s in path %s but found '%s'. " +
                                 "This is not a json object according to the JsonProvider: '%s'.",
-                        getPathFragment(), currentPath, m, ctx.configuration().jsonProvider().getClass().getName()));
+                        getPathFragment(), resolveUpstreamPath(currentPath, ctx), m, ctx.configuration().jsonProvider().getClass().getName()));
             }
         }
 

@@ -40,7 +40,7 @@ public class PathLateBindingValue implements ILateBindingValue {
                 Object val = cp.evaluateDefiniteFast(rootDocument, configuration, true, suppress);
                 this.result = (val == CompiledPath.NOT_FOUND) ? null : val;
             } else {
-                this.result = cp.evaluate(rootDocument, rootDocument, configuration, false, false).getValue();
+                this.result = cp.evaluateWithExactPathsOnError(rootDocument, rootDocument, configuration, false, false, true).getValue();
             }
         } else {
             this.result = path.evaluate(rootDocument, rootDocument, configuration).getValue();

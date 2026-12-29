@@ -46,7 +46,7 @@ public class Criteria implements Predicate {
     private ValueNode left;
     private RelationalOperator criteriaType;
     private ValueNode right;
-    private RelationalExpressionNode cachedExpressionNode;
+    private volatile RelationalExpressionNode cachedExpressionNode;
 
     private Criteria(List<Criteria> criteriaChain, ValueNode left) {
         this.left = left;

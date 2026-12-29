@@ -28,6 +28,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Collections;
+import java.util.List;
 
 import static com.jayway.jsonpath.internal.Utils.notNull;
 
@@ -48,11 +49,13 @@ public class CompiledPath implements Path {
     // If non-null, fastProps[i] != null indicates a property access; fastProps[i] == null indicates an array index access fastIndices[i].
     private final String[] fastProps;
     private final int[] fastIndices;
+    private final boolean allPredicatesBuiltIn;
     private volatile CompiledPath trailingWildcardPath;
 
     public CompiledPath(RootPathToken root, boolean isRootPath) {
         this.root = invertScannerFunctionRelationship(root);
         this.isRootPath = isRootPath;
+        this.allPredicatesBuiltIn = checkAllPredicatesBuiltIn(this.root);
 
         int stepCount = countSimpleDefiniteSteps(this.root);
         if (stepCount >= 0) {
@@ -75,6 +78,53 @@ public class CompiledPath implements Path {
             this.fastProps = null;
             this.fastIndices = null;
         }
+    }
+
+    private static boolean checkAllPredicatesBuiltIn(RootPathToken root) {
+        PathToken t = root.getNext();
+        while (t != null) {
+            if (t instanceof PredicatePathToken ppt && !ppt.isAllBuiltIn()) {
+                return false;
+            }
+            if (t instanceof FunctionPathToken fpt) {
+                List<Parameter> params = fpt.getParameters();
+                if (params != null) {
+                    for (int i = 0, size = params.size(); i < size; i++) {
+                        Path p = params.get(i).getPath();
+                        if (p instanceof CompiledPath cp && !cp.allPredicatesBuiltIn) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            t = t.getNext();
+        }
+        return true;
+    }
+
+    public boolean hasCustomPredicates() {
+        if (allPredicatesBuiltIn) {
+            return false;
+        }
+        PathToken t = root.getNext();
+        while (t != null) {
+            if (t instanceof PredicatePathToken ppt && !ppt.canReuseContext()) {
+                return true;
+            }
+            if (t instanceof FunctionPathToken fpt) {
+                List<Parameter> params = fpt.getParameters();
+                if (params != null) {
+                    for (int i = 0, size = params.size(); i < size; i++) {
+                        Path p = params.get(i).getPath();
+                        if (p instanceof CompiledPath cp && cp.hasCustomPredicates()) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            t = t.getNext();
+        }
+        return false;
     }
 
     private static int countSimpleDefiniteSteps(RootPathToken root) {
@@ -261,6 +311,37 @@ public class CompiledPath implements Path {
             }
         }
         return path;
+    }
+
+    /**
+     * Evaluates this path while skipping intermediate path-string allocations on the hot path when possible,
+     * guaranteeing exact {@link PathNotFoundException} messages without re-invoking {@link com.jayway.jsonpath.EvaluationListener}s
+     * or custom user {@link com.jayway.jsonpath.Predicate}s.
+     */
+    public EvaluationContextImpl evaluateWithExactPathsOnError(
+            Object document,
+            Object rootDocument,
+            Configuration configuration,
+            boolean forUpdate,
+            boolean computePaths,
+            boolean computeValues) {
+        boolean needPathsUpFront = computePaths
+                || configuration.hasEvaluationListeners()
+                || (!allPredicatesBuiltIn
+                    && configuration.containsOption(Option.REQUIRE_PROPERTIES)
+                    && !configuration.containsOption(Option.SUPPRESS_EXCEPTIONS)
+                    && hasCustomPredicates());
+        if (needPathsUpFront) {
+            return evaluate(document, rootDocument, configuration, forUpdate, true, computeValues);
+        }
+        try {
+            return evaluate(document, rootDocument, configuration, forUpdate, false, computeValues);
+        } catch (PathNotFoundException e) {
+            if (isDefinite() || !configuration.containsOption(Option.REQUIRE_PROPERTIES)) {
+                throw e;
+            }
+            return evaluate(document, rootDocument, configuration, forUpdate, true, computeValues);
+        }
     }
 
     public EvaluationContextImpl evaluate(Object document, Object rootDocument, Configuration configuration, boolean forUpdate, boolean computePaths) {

@@ -11,19 +11,26 @@ import com.jayway.jsonpath.internal.path.PathCompiler;
 import com.jayway.jsonpath.spi.cache.LRUCache;
 import com.jayway.jsonpath.spi.json.GsonJsonProvider;
 import com.jayway.jsonpath.spi.json.JacksonJsonNodeJsonProvider;
+import com.jayway.jsonpath.spi.json.JacksonJsonProvider;
+import com.jayway.jsonpath.spi.json.JakartaJsonProvider;
 import com.jayway.jsonpath.spi.json.JsonSmartJsonProvider;
 import com.jayway.jsonpath.spi.mapper.GsonMappingProvider;
 import com.jayway.jsonpath.spi.mapper.JacksonMappingProvider;
+import com.jayway.jsonpath.spi.mapper.JakartaMappingProvider;
 import org.junit.jupiter.api.Test;
 
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -466,6 +473,195 @@ public class Java21OptimizationRegressionTest extends BaseTest {
         assertThat(pool.awaitTermination(30, TimeUnit.SECONDS)).isTrue();
         assertThat(failure.get()).isNull();
         assertThat(cache.size()).isLessThanOrEqualTo(50);
+    }
+
+    @Test
+    public void deep_scan_array_index_with_leaf_wildcard_respects_target_index_across_providers() {
+        String json = "{\"arr\":[{\"a\":1,\"b\":2},{\"c\":3,\"d\":4}]}";
+
+        assertThat((List<Integer>) JsonPath.read(json, "$..[0].*")).containsExactly(1, 2);
+
+        Configuration jacksonCfg = Configuration.builder()
+                .jsonProvider(new JacksonJsonProvider())
+                .mappingProvider(new JacksonMappingProvider())
+                .build();
+        assertThat((List<Integer>) JsonPath.using(jacksonCfg).parse(json).read("$..[0].*"))
+                .containsExactly(1, 2);
+
+        Configuration asPathListCfg = Configuration.builder().options(Option.AS_PATH_LIST).build();
+        assertThat((List<String>) JsonPath.using(asPathListCfg).parse(json).read("$..[0].*"))
+                .containsExactly("$['arr'][0]['a']", "$['arr'][0]['b']");
+
+        Configuration gsonCfg = Configuration.builder()
+                .jsonProvider(new GsonJsonProvider())
+                .mappingProvider(new GsonMappingProvider())
+                .build();
+        Object gsonRes = JsonPath.using(gsonCfg).parse(json).read("$..[0].*");
+        assertThat(gsonCfg.jsonProvider().length(gsonRes)).isEqualTo(2);
+    }
+
+    @Test
+    public void evaluation_listeners_and_custom_predicates_are_not_reinvoked_on_path_not_found() {
+        String arrayJson = "[{\"a\":1},{\"b\":2}]";
+
+        List<String> listenerEvents = new ArrayList<>();
+        Configuration listenerReqCfg = Configuration.builder()
+                .options(Option.REQUIRE_PROPERTIES)
+                .evaluationListener(found -> {
+                    listenerEvents.add(found.index() + ":" + found.path() + "=" + found.result());
+                    return EvaluationListener.EvaluationContinuation.CONTINUE;
+                })
+                .build();
+
+        assertThatThrownBy(() -> JsonPath.using(listenerReqCfg).parse(arrayJson).read("$[*].a"))
+                .isInstanceOf(PathNotFoundException.class)
+                .hasMessage("No results for path: $[1]['a']");
+        assertThat(listenerEvents).containsExactly("0:$[0]['a']=1");
+
+        AtomicInteger totalSeen = new AtomicInteger();
+        Configuration statefulAbortCfg = Configuration.builder()
+                .options(Option.REQUIRE_PROPERTIES)
+                .evaluationListener(found -> totalSeen.incrementAndGet() >= 2
+                        ? EvaluationListener.EvaluationContinuation.ABORT
+                        : EvaluationListener.EvaluationContinuation.CONTINUE)
+                .build();
+        assertThatThrownBy(() -> JsonPath.using(statefulAbortCfg).parse(arrayJson).read("$[*].a"))
+                .isInstanceOf(PathNotFoundException.class)
+                .hasMessage("No results for path: $[1]['a']");
+
+        AtomicInteger customPredCalls = new AtomicInteger();
+        Configuration reqCfg = Configuration.builder().options(Option.REQUIRE_PROPERTIES).build();
+        assertThatThrownBy(() -> JsonPath.using(reqCfg).parse(arrayJson).read("$[?].a", ctx -> {
+            customPredCalls.incrementAndGet();
+            return true;
+        }))
+                .isInstanceOf(PathNotFoundException.class)
+                .hasMessage("No results for path: $[1]['a']");
+        assertThat(customPredCalls.get()).isEqualTo(2);
+
+        // Also verify Criteria mutated to .matches(customPred) after compile() is only invoked once per item
+        AtomicInteger mutatedCriteriaCalls = new AtomicInteger();
+        Criteria c = Criteria.where("a").exists(true);
+        JsonPath compiledWithCriteria = JsonPath.compile("$[?].a", Filter.filter(c));
+        c.matches(ctx -> {
+            mutatedCriteriaCalls.incrementAndGet();
+            return true;
+        });
+        assertThatThrownBy(() -> compiledWithCriteria.read(
+                Configuration.defaultConfiguration().jsonProvider().parse(arrayJson), reqCfg))
+                .isInstanceOf(PathNotFoundException.class)
+                .hasMessage("No results for path: $[1]['a']");
+        assertThat(mutatedCriteriaCalls.get()).isEqualTo(2);
+    }
+
+    @Test
+    public void exact_path_not_found_messages_across_update_operations_and_function_parameters() {
+        assertThatThrownBy(() -> JsonPath.parse("{\"a\":{}}").map("$.a.missing.leaf", (v, c) -> v))
+                .isInstanceOf(PathNotFoundException.class)
+                .hasMessage("Missing property in path $['a']['missing']");
+
+        assertThatThrownBy(() -> JsonPath.parse("{\"a\":{\"b\":123}}").map("$.a.b.c", (v, c) -> v))
+                .isInstanceOf(PathNotFoundException.class)
+                .hasMessageContaining("Expected to find an object with property ['c'] in path $['a']['b']");
+
+        Object setDoc = Configuration.defaultConfiguration().jsonProvider().parse("{\"a\":{}}");
+        assertThatThrownBy(() -> JsonPath.compile("$.a.missing.leaf").set(setDoc, 1, Configuration.defaultConfiguration()))
+                .isInstanceOf(PathNotFoundException.class)
+                .hasMessage("Missing property in path $['a']['missing']");
+
+        Object nullArrDoc = Configuration.defaultConfiguration().jsonProvider().parse("{\"a\":{\"arr\":null}}");
+        assertThatThrownBy(() -> JsonPath.compile("$.a.arr[0]").set(nullArrDoc, 1, Configuration.defaultConfiguration()))
+                .isInstanceOf(PathNotFoundException.class)
+                .hasMessage("The path $['a']['arr'] is null");
+
+        Configuration reqCfg = Configuration.builder().options(Option.REQUIRE_PROPERTIES).build();
+        assertThatThrownBy(() -> JsonPath.using(reqCfg).parse("{\"items\":[{\"price\":10},{}]}").read("$.sum($.items[*].price)"))
+                .isInstanceOf(PathNotFoundException.class)
+                .hasMessage("No results for path: $['items'][1]['price']");
+
+        assertThatThrownBy(() -> JsonPath.using(reqCfg).parse("{\"items\":[{\"a\":1},{}]}").read("$.length($.items[*].a)"))
+                .isInstanceOf(PathNotFoundException.class)
+                .hasMessage("No results for path: $['items'][1]['a']");
+
+        assertThat((Integer) JsonPath.read("{}", "$.length(\"hello\")")).isEqualTo(5);
+    }
+
+    @Test
+    public void fast_filter_modes_preserve_unconvertible_pojo_exceptions_and_offset_date_time_semantics() {
+        Map<String, Object> pojoDoc = Map.of("items", List.of(Map.of("id", 1, "obj", UUID.randomUUID())));
+
+        assertThatThrownBy(() -> JsonPath.read(pojoDoc, "$.items[?(@.obj == 'test')].id"))
+                .isInstanceOf(JsonPathException.class);
+        assertThatThrownBy(() -> JsonPath.read(pojoDoc, "$.items[?(@.obj != 42)].id"))
+                .isInstanceOf(JsonPathException.class);
+        assertThatThrownBy(() -> JsonPath.read(pojoDoc, "$.items[?(@.obj == true)].id"))
+                .isInstanceOf(JsonPathException.class);
+
+        OffsetDateTime odt = OffsetDateTime.of(2000, 2, 1, 1, 1, 1, 1, ZoneOffset.UTC);
+        Map<String, Object> odtDoc = Map.of("items", List.of(Map.of("id", 1, "time", odt)));
+        Configuration withListener = Configuration.defaultConfiguration()
+                .setEvaluationListeners(f -> EvaluationListener.EvaluationContinuation.CONTINUE);
+
+        List<Integer> fastOdtNe = JsonPath.read(odtDoc, "$.items[?(@.time != '1999-01-01T00:00:00Z')].id");
+        List<Integer> standardOdtNe = JsonPath.using(withListener).parse(odtDoc)
+                .read("$.items[?(@.time != '1999-01-01T00:00:00Z')].id");
+        assertThat(fastOdtNe).isEqualTo(standardOdtNe);
+    }
+
+    @Test
+    public void jakarta_json_provider_preserves_scalar_json_values_and_functions() {
+        Configuration jakartaCfg = Configuration.builder()
+                .jsonProvider(new JakartaJsonProvider())
+                .mappingProvider(new JakartaMappingProvider())
+                .build();
+
+        assertThat(JsonPath.using(jakartaCfg).parse("null").jsonString()).isEqualTo("null");
+        assertThat(JsonPath.using(jakartaCfg).parse("\"hello\"").jsonString()).isEqualTo("\"hello\"");
+        assertThat(JsonPath.using(jakartaCfg).parse("42").jsonString()).isEqualTo("42");
+        assertThat((Integer) JsonPath.using(jakartaCfg).parse("{\"nums\":[10,20,30]}").read("$.nums.index(1)"))
+                .isEqualTo(20);
+    }
+
+    private static final class CustomFraction extends Number {
+        final int num = 1;
+        final int den = 2;
+        @Override public int intValue() { return 0; }
+        @Override public long longValue() { return 0L; }
+        @Override public float floatValue() { return 0.5f; }
+        @Override public double doubleValue() { return 0.5d; }
+        @Override public String toString() { return "1/2"; }
+    }
+
+    @Test
+    public void default_gson_provider_delegates_custom_number_subclasses_to_gson_adapters() {
+        Configuration gsonCfg = Configuration.builder()
+                .jsonProvider(new GsonJsonProvider())
+                .mappingProvider(new GsonMappingProvider())
+                .build();
+        Object gsonDoc = gsonCfg.jsonProvider().parse("{\"f\":null,\"a\":null}");
+        JsonPath.using(gsonCfg).parse(gsonDoc)
+                .set("$.f", new CustomFraction())
+                .set("$.a", new AtomicInteger(42));
+        assertThat(gsonCfg.jsonProvider().toJson(gsonDoc)).isEqualTo("{\"f\":{\"num\":1,\"den\":2},\"a\":42}");
+    }
+
+    @Test
+    public void limit_listener_and_function_registry_fallback_behave_correctly() {
+        List<Map<String, Object>> bigList = new ArrayList<>(5_000);
+        for (int i = 0; i < 5_000; i++) {
+            bigList.add(i == 0 ? Map.of("id", 0, "rare", "yes") : Map.of("id", i));
+        }
+        Map<String, Object> bigDoc = Map.of("items", bigList);
+
+        List<Integer> limited = JsonPath.parse(bigDoc).limit(1).read("$.items[*].id");
+        assertThat(limited).containsExactly(0);
+
+        List<String> sparse = JsonPath.parse(bigDoc).read("$.items[*].rare");
+        assertThat(sparse).containsExactly("yes");
+
+        assertThatThrownBy(() -> JsonPath.read("{}", "$.nonExistentFunc()"))
+                .isInstanceOf(InvalidPathException.class)
+                .hasMessage("Function with name: nonExistentFunc does not exist.");
     }
 }
 

@@ -126,11 +126,12 @@ public class EvaluationContextImpl implements EvaluationContext {
         this.upstreamArrayTarget = target;
     }
 
-    void ensureResultCapacity(int additional) {
-        if (additional <= 10) {
+    void ensureResultCapacity(int additional, boolean exactLeaf) {
+        if (additional <= 10 || hasEvaluationListeners) {
             return;
         }
-        int target = resultIndex + additional;
+        int bounded = exactLeaf ? additional : Math.min(additional, 1024);
+        int target = resultIndex + bounded;
         if (valueResult instanceof ArrayList<?> list) {
             list.ensureCapacity(target);
         }

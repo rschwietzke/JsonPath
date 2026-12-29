@@ -39,14 +39,17 @@ public class WildcardPathToken extends PathToken {
         if (jp.isMap(model)) {
             if (rawCollections && !ctx.computePaths() && !ctx.forUpdate() && model instanceof Map<?, ?> map) {
                 if (isLeaf()) {
-                    ctx.ensureResultCapacity(map.size());
+                    if (!shouldEmitLeafResult(ctx)) {
+                        return;
+                    }
+                    ctx.ensureResultCapacity(map.size(), true);
                     for (Object val : map.values()) {
                         ctx.addResult(null, PathRef.NO_OP, val);
                     }
                 } else {
                     PathToken nextToken = next();
                     if (nextToken.isPathDefinite()) {
-                        ctx.ensureResultCapacity(map.size());
+                        ctx.ensureResultCapacity(map.size(), false);
                     }
                     for (Object val : map.values()) {
                         nextToken.evaluate(null, PathRef.NO_OP, val, ctx);
@@ -62,14 +65,14 @@ public class WildcardPathToken extends PathToken {
             if (rawCollections && !ctx.computePaths() && !ctx.forUpdate() && model instanceof List<?> list && list instanceof RandomAccess) {
                 int len = list.size();
                 if (isLeaf()) {
-                    ctx.ensureResultCapacity(len);
+                    ctx.ensureResultCapacity(len, true);
                     for (int idx = 0; idx < len; idx++) {
                         ctx.addResult(null, PathRef.NO_OP, list.get(idx));
                     }
                 } else {
                     PathToken nextToken = next();
                     if (nextToken.isPathDefinite()) {
-                        ctx.ensureResultCapacity(len);
+                        ctx.ensureResultCapacity(len, false);
                     }
                     for (int idx = 0; idx < len; idx++) {
                         try {
@@ -84,8 +87,10 @@ public class WildcardPathToken extends PathToken {
                 return;
             }
             int len = jp.length(model);
-            if (isLeaf() || next().isPathDefinite()) {
-                ctx.ensureResultCapacity(len);
+            if (isLeaf()) {
+                ctx.ensureResultCapacity(len, true);
+            } else if (next().isPathDefinite()) {
+                ctx.ensureResultCapacity(len, false);
             }
             for (int idx = 0; idx < len; idx++) {
                 try {

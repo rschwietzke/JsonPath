@@ -98,7 +98,19 @@ public class PathFunctionFactory {
             case "first" -> FIRST_INSTANCE;
             case "last" -> LAST_INSTANCE;
             case "index" -> INDEX_INSTANCE;
-            default -> throw new InvalidPathException("Function with name: " + name + " does not exist.");
+            default -> createFromRegistry(name);
         };
+    }
+
+    private static PathFunction createFromRegistry(String name) {
+        Class<?> functionClazz = FUNCTIONS.get(name);
+        if (functionClazz == null) {
+            throw new InvalidPathException("Function with name: " + name + " does not exist.");
+        }
+        try {
+            return (PathFunction) functionClazz.getDeclaredConstructor().newInstance();
+        } catch (Exception e) {
+            throw new InvalidPathException("Function of name: " + name + " cannot be created", e);
+        }
     }
 }

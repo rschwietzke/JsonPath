@@ -58,7 +58,7 @@ public abstract class PathToken {
                        !ctx.containsOption(Option.REQUIRE_PROPERTIES)) {
                         return;
                     } else {
-                        String msgPath = evalPath != null ? evalPath : (currentPath != null ? currentPath : "") + "['" + property + "']";
+                        String msgPath = evalPath != null ? evalPath : resolveUpstreamPath(currentPath, ctx) + "['" + property + "']";
                         throw new PathNotFoundException("No results for path: " + msgPath);
                     }
                 }
@@ -68,20 +68,55 @@ public abstract class PathToken {
                    ctx.containsOption(Option.SUPPRESS_EXCEPTIONS)) {
                     return;
                 } else {
-                    String msgPath = evalPath != null ? evalPath : (currentPath != null ? currentPath : "") + "['" + property + "']";
+                    String msgPath = evalPath != null ? evalPath : resolveUpstreamPath(currentPath, ctx) + "['" + property + "']";
                     throw new PathNotFoundException("Missing property in path " + msgPath);
                 }
             }
         }
         PathRef pathRef = ctx.forUpdate() ? PathRef.create(model, property) : PathRef.NO_OP;
         if (isLeaf()) {
-            int upIdx = (ctx.upstreamArrayTarget() == this) ? ctx.upstreamArrayIndex() : upstreamArrayIndex;
-            if (upIdx == -1 || matchesUpstreamArrayIndex(upIdx)) {
+            if (shouldEmitLeafResult(ctx)) {
                 ctx.addResult(evalPath, pathRef, propertyVal);
             }
         } else {
             next.evaluate(evalPath, pathRef, propertyVal, ctx);
         }
+    }
+
+    boolean shouldEmitLeafResult(EvaluationContextImpl ctx) {
+        int upIdx = (ctx.upstreamArrayTarget() == this) ? ctx.upstreamArrayIndex() : upstreamArrayIndex;
+        return upIdx == -1 || matchesUpstreamArrayIndex(upIdx);
+    }
+
+    String resolveUpstreamPath(String currentPath, EvaluationContextImpl ctx) {
+        if (ctx.computePaths() && currentPath != null) {
+            return currentPath;
+        }
+        if (isUpstreamDefinite()) {
+            return buildDefiniteUpstreamPath();
+        }
+        return currentPath != null ? currentPath : "";
+    }
+
+    private String buildDefiniteUpstreamPath() {
+        PathToken p = prev();
+        if (p == null) {
+            return "";
+        }
+        if (p instanceof RootPathToken rpt) {
+            return rpt.getPathFragment();
+        }
+        String parentPath = p.buildDefiniteUpstreamPath();
+        if (p instanceof PropertyPathToken ppt && ppt.singlePropertyCase()) {
+            return parentPath + "['" + ppt.getSingleProperty() + "']";
+        }
+        if (p instanceof ArrayIndexToken ait && ait.isSingleIndexOperation()) {
+            return parentPath + "[" + ait.getSingleIndex() + "]";
+        }
+        if (p instanceof FunctionPathToken) {
+            return parentPath;
+        }
+        return parentPath + p.getPathFragment();
     }
 
     private boolean matchesUpstreamArrayIndex(int upIdx) {
@@ -114,7 +149,7 @@ public abstract class PathToken {
                 if (defaultLeafNull) {
                     propertyVal = null;
                 } else if (requireProps) {
-                    String msgPath = evalPath != null ? evalPath : (currentPath + "[" + Utils.join(", ", "'", properties) + "]");
+                    String msgPath = evalPath != null ? evalPath : resolveUpstreamPath(currentPath, ctx) + "[" + Utils.join(", ", "'", properties) + "]";
                     throw new PathNotFoundException("Missing property in path " + msgPath);
                 } else {
                     continue;

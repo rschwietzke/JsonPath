@@ -133,7 +133,7 @@ public class PredicateContextImpl implements Predicate.PredicateContext {
             if (noListeners && path instanceof CompiledPath cp && cp.isFastDefinite()) {
                 result = cp.evaluateDefiniteFast(rootDocument, configuration, true, true);
             } else if (noListeners && path instanceof CompiledPath cp) {
-                result = cp.evaluate(rootDocument, rootDocument, configuration, false, false).getValue();
+                result = cp.evaluateWithExactPathsOnError(rootDocument, rootDocument, configuration, false, false, true).getValue();
             } else {
                 result = path.evaluate(rootDocument, rootDocument, configuration).getValue();
             }
@@ -149,7 +149,7 @@ public class PredicateContextImpl implements Predicate.PredicateContext {
             if (noListeners && path instanceof CompiledPath cp && cp.isFastDefinite()) {
                 result = cp.evaluateDefiniteFast(contextDocument, configuration, true, true);
             } else if (noListeners && path instanceof CompiledPath cp) {
-                result = cp.evaluate(contextDocument, rootDocument, configuration, false, false).getValue();
+                result = cp.evaluateWithExactPathsOnError(contextDocument, rootDocument, configuration, false, false, true).getValue();
             } else {
                 result = path.evaluate(contextDocument, rootDocument, configuration).getValue();
             }

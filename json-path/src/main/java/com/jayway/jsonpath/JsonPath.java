@@ -236,14 +236,7 @@ public class JsonPath {
 
     private EvaluationContextImpl evaluateForRead(Object jsonObject, Configuration configuration, boolean computePaths, boolean computeValues) {
         if (path instanceof CompiledPath cp) {
-            if (!computePaths) {
-                try {
-                    return cp.evaluate(jsonObject, jsonObject, configuration, false, false, computeValues);
-                } catch (PathNotFoundException e) {
-                    return cp.evaluate(jsonObject, jsonObject, configuration, false, true, computeValues);
-                }
-            }
-            return cp.evaluate(jsonObject, jsonObject, configuration, false, true, computeValues);
+            return cp.evaluateWithExactPathsOnError(jsonObject, jsonObject, configuration, false, computePaths, computeValues);
         }
         return (EvaluationContextImpl) path.evaluate(jsonObject, jsonObject, configuration);
     }
@@ -284,7 +277,7 @@ public class JsonPath {
     private EvaluationContext evaluateForUpdate(Object jsonObject, Configuration configuration) {
         boolean computePaths = configuration.containsOption(AS_PATH_LIST) || configuration.hasEvaluationListeners();
         if (path instanceof CompiledPath cp) {
-            return cp.evaluate(jsonObject, jsonObject, configuration, true, computePaths);
+            return cp.evaluateWithExactPathsOnError(jsonObject, jsonObject, configuration, true, computePaths, true);
         }
         return path.evaluate(jsonObject, jsonObject, configuration, true);
     }

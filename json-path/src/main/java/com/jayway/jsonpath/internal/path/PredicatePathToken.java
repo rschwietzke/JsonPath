@@ -69,7 +69,11 @@ public class PredicatePathToken extends PathToken {
                 || (p instanceof ExpressionNode en && !en.containsCustomPredicate());
     }
 
-    private boolean canReuseContext() {
+    boolean isAllBuiltIn() {
+        return allBuiltIn;
+    }
+
+    boolean canReuseContext() {
         if (allBuiltIn) {
             return true;
         }

@@ -161,6 +161,14 @@ public class RelationalExpressionNode extends ExpressionNode {
         return evalPathRaw(leftFastPath, leftIsRootPath, ctx);
     }
 
+    private static boolean isRawJsonContainer(Object val, PredicateContext ctx) {
+        if (!(val instanceof List<?> || val instanceof java.util.Map<?, ?>)) {
+            return false;
+        }
+        JsonProvider jp = ctx.configuration().jsonProvider();
+        return jp instanceof com.jayway.jsonpath.spi.json.AbstractJsonProvider ajp && ajp.usesRawCollections();
+    }
+
     private static boolean applyComparison(int cmp, RelationalOperator op) {
         return switch (op) {
             case LT -> cmp < 0;
@@ -186,14 +194,20 @@ public class RelationalExpressionNode extends ExpressionNode {
                     if (val instanceof Number n) {
                         return applyComparison(rightNumber.compareLeftNumberToThis(n), relationalOperator);
                     }
-                    if (val == CompiledPath.NOT_FOUND) {
+                    if (val == CompiledPath.NOT_FOUND || val == null || val instanceof Boolean) {
                         return relationalOperator == RelationalOperator.NE || relationalOperator == RelationalOperator.TSNE;
                     }
-                    if (val instanceof String && (relationalOperator == RelationalOperator.EQ || relationalOperator == RelationalOperator.NE)) {
-                        // Fall back to standard evaluator for string-to-number cross-type equality semantics
-                        break;
+                    if (val instanceof String) {
+                        if (relationalOperator == RelationalOperator.EQ || relationalOperator == RelationalOperator.NE) {
+                            // Fall back to standard evaluator for string-to-number cross-type equality semantics
+                            break;
+                        }
+                        return relationalOperator == RelationalOperator.TSNE;
                     }
-                    return relationalOperator == RelationalOperator.NE || relationalOperator == RelationalOperator.TSNE;
+                    if (isRawJsonContainer(val, ctx)) {
+                        return relationalOperator == RelationalOperator.NE || relationalOperator == RelationalOperator.TSNE;
+                    }
+                    break;
                 }
                 case FAST_STRING_EQ -> {
                     Object val = evalLeftRaw(ctx);
@@ -201,13 +215,19 @@ public class RelationalExpressionNode extends ExpressionNode {
                         boolean eq = s.equals(rightString);
                         return (relationalOperator == RelationalOperator.EQ || relationalOperator == RelationalOperator.TSEQ) ? eq : !eq;
                     }
-                    if (val == CompiledPath.NOT_FOUND) {
+                    if (val == CompiledPath.NOT_FOUND || val == null || val instanceof Boolean) {
                         return relationalOperator == RelationalOperator.NE || relationalOperator == RelationalOperator.TSNE;
                     }
-                    if (val instanceof Number && (relationalOperator == RelationalOperator.EQ || relationalOperator == RelationalOperator.NE)) {
-                        break;
+                    if (val instanceof Number) {
+                        if (relationalOperator == RelationalOperator.EQ || relationalOperator == RelationalOperator.NE) {
+                            break;
+                        }
+                        return relationalOperator == RelationalOperator.TSNE;
                     }
-                    return relationalOperator == RelationalOperator.NE || relationalOperator == RelationalOperator.TSNE;
+                    if (isRawJsonContainer(val, ctx)) {
+                        return relationalOperator == RelationalOperator.NE || relationalOperator == RelationalOperator.TSNE;
+                    }
+                    break;
                 }
                 case FAST_BOOLEAN_EQ -> {
                     Object val = evalLeftRaw(ctx);
@@ -215,7 +235,11 @@ public class RelationalExpressionNode extends ExpressionNode {
                         boolean eq = (b == rightBoolean);
                         return (relationalOperator == RelationalOperator.EQ || relationalOperator == RelationalOperator.TSEQ) ? eq : !eq;
                     }
-                    return relationalOperator == RelationalOperator.NE || relationalOperator == RelationalOperator.TSNE;
+                    if (val == CompiledPath.NOT_FOUND || val == null || val instanceof String || val instanceof Number
+                            || isRawJsonContainer(val, ctx)) {
+                        return relationalOperator == RelationalOperator.NE || relationalOperator == RelationalOperator.TSNE;
+                    }
+                    break;
                 }
                 case FAST_REGEX -> {
                     Object val = evalLeftRaw(ctx);
