@@ -154,13 +154,8 @@ public class JacksonJsonNodeJsonProvider extends AbstractJsonProvider {
 
     @Override
     public Object getMapValue(Object obj, String key) {
-        ObjectNode jsonObject = toJsonObject(obj);
-        Object o = jsonObject.get(key);
-        if (!jsonObject.has(key)) {
-            return UNDEFINED;
-        } else {
-            return o;
-        }
+        JsonNode o = toJsonObject(obj).get(key);
+        return o == null ? UNDEFINED : o;
     }
 
 	@Override
@@ -201,9 +196,9 @@ public class JacksonJsonNodeJsonProvider extends AbstractJsonProvider {
 
     @Override
     public Collection<String> getPropertyKeys(Object obj) {
-        List<String> keys = new ArrayList<String>();
-
-        Iterator<String> iter = toJsonObject(obj).fieldNames();
+        ObjectNode node = toJsonObject(obj);
+        List<String> keys = new ArrayList<>(node.size());
+        Iterator<String> iter = node.fieldNames();
         while (iter.hasNext()){
             keys.add(iter.next());
         }
@@ -217,8 +212,7 @@ public class JacksonJsonNodeJsonProvider extends AbstractJsonProvider {
         } else if (isMap(obj)) {
             return toJsonObject(obj).size();
         } else {
-            if (obj instanceof TextNode) {
-                TextNode element = (TextNode) obj;
+            if (obj instanceof TextNode element) {
                 return element.size();
             }
         }
@@ -229,23 +223,25 @@ public class JacksonJsonNodeJsonProvider extends AbstractJsonProvider {
     @Override
     public Iterable<?> toIterable(Object obj) {
         ArrayNode arr = toJsonArray(obj);
-        Iterator<?> iterator = arr.iterator();
-        return new Iterable<Object>() {
-            @Override
-            public Iterator<Object> iterator() {
-                return new Iterator<Object>() {
-                    @Override
-                    public boolean hasNext() {
-                        return iterator.hasNext();
-                    }
+        return () -> new UnwrappingIterator(arr.iterator());
+    }
 
-                    @Override
-                    public Object next() {
-                        return unwrap(iterator.next());
-                    }
-                };
-            }
-        };
+    private final class UnwrappingIterator implements Iterator<Object> {
+        private final Iterator<JsonNode> delegate;
+
+        UnwrappingIterator(Iterator<JsonNode> delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public boolean hasNext() {
+            return delegate.hasNext();
+        }
+
+        @Override
+        public Object next() {
+            return unwrap(delegate.next());
+        }
     }
 
     private JsonNode createJsonElement(Object o) {
@@ -299,5 +295,15 @@ public class JacksonJsonNodeJsonProvider extends AbstractJsonProvider {
     		objectNode.set(key.toString(), createJsonElement(value));
     	}
 	}
+
+    @Override
+    public boolean supportsDirectDefiniteRead() {
+        return getClass() == JacksonJsonNodeJsonProvider.class;
+    }
+
+    @Override
+    public boolean isDirectDefiniteResult(Object value) {
+        return value instanceof JsonNode;
+    }
 
 }

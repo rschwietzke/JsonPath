@@ -28,7 +28,10 @@ public enum PatternFlag {
     }
 
     public static String parseFlags(int flags) {
-        StringBuilder builder = new StringBuilder();
+        if (flags == 0) {
+            return "";
+        }
+        StringBuilder builder = new StringBuilder(7);
         for (PatternFlag patternFlag : PatternFlag.values()) {
             if ((patternFlag.code & flags) == patternFlag.code) {
                 builder.append(patternFlag.flag);
@@ -37,12 +40,16 @@ public enum PatternFlag {
         return builder.toString();
     }
 
-    private static int getCodeByFlag(char flag) {
-        for (PatternFlag patternFlag : PatternFlag.values()) {
-            if (patternFlag.flag == flag) {
-                return patternFlag.code;
-            }
-        }
-        return 0;
+    static int getCodeByFlag(char flag) {
+        return switch (flag) {
+            case 'd' -> Pattern.UNIX_LINES;
+            case 'i' -> Pattern.CASE_INSENSITIVE;
+            case 'x' -> Pattern.COMMENTS;
+            case 'm' -> Pattern.MULTILINE;
+            case 's' -> Pattern.DOTALL;
+            case 'u' -> Pattern.UNICODE_CASE;
+            case 'U' -> Pattern.UNICODE_CHARACTER_CLASS;
+            default -> 0;
+        };
     }
 }

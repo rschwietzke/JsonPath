@@ -41,15 +41,21 @@ public class EvaluationContextImpl implements EvaluationContext {
     private static final EvaluationAbortException ABORT_EVALUATION = new EvaluationAbortException();
 
     private final Configuration configuration;
+    private final JsonProvider jsonProvider;
     private final Object valueResult;
     private final Object pathResult;
     private final Path path;
     private final Object rootDocument;
     private final List<PathRef> updateOperations;
-    private final HashMap<Path, Object> documentEvalCache = new HashMap<Path, Object>();
+    private HashMap<Path, Object> documentEvalCache;
     private final boolean forUpdate;
     private final boolean suppressExceptions;
+    private final boolean computePaths;
+    private final boolean computeValues;
+    private final boolean hasEvaluationListeners;
     private int resultIndex = 0;
+    private int upstreamArrayIndex = -1;
+    private PathToken upstreamArrayTarget = null;
 
 
     public RootPathToken getRoot(){
@@ -57,6 +63,14 @@ public class EvaluationContextImpl implements EvaluationContext {
     }
 
     public EvaluationContextImpl(Path path, Object rootDocument, Configuration configuration, boolean forUpdate) {
+        this(path, rootDocument, configuration, forUpdate, true, true);
+    }
+
+    public EvaluationContextImpl(Path path, Object rootDocument, Configuration configuration, boolean forUpdate, boolean computePaths) {
+        this(path, rootDocument, configuration, forUpdate, computePaths, true);
+    }
+
+    public EvaluationContextImpl(Path path, Object rootDocument, Configuration configuration, boolean forUpdate, boolean computePaths, boolean computeValues) {
         notNull(path, "path can not be null");
         notNull(rootDocument, "root can not be null");
         notNull(configuration, "configuration can not be null");
@@ -64,43 +78,93 @@ public class EvaluationContextImpl implements EvaluationContext {
         this.path = path;
         this.rootDocument = rootDocument;
         this.configuration = configuration;
-        this.valueResult = configuration.jsonProvider().createArray();
-        this.pathResult = configuration.jsonProvider().createArray();
-        this.updateOperations = new ArrayList<>();
+        this.jsonProvider = configuration.jsonProvider();
+        this.hasEvaluationListeners = configuration.hasEvaluationListeners();
+        this.computePaths = computePaths || this.hasEvaluationListeners;
+        this.computeValues = computeValues || forUpdate || this.hasEvaluationListeners;
+        this.valueResult = this.computeValues ? this.jsonProvider.createArray() : null;
+        this.pathResult = this.computePaths ? this.jsonProvider.createArray() : null;
+        this.updateOperations = forUpdate ? new ArrayList<>() : null;
         this.suppressExceptions = configuration.containsOption(Option.SUPPRESS_EXCEPTIONS);
     }
 
     public HashMap<Path, Object> documentEvalCache() {
-        return documentEvalCache;
+        HashMap<Path, Object> cache = documentEvalCache;
+        if (cache == null) {
+            cache = new HashMap<>(4);
+            documentEvalCache = cache;
+        }
+        return cache;
     }
 
     public boolean forUpdate(){
         return forUpdate;
     }
 
-    public void addResult(String path, PathRef operation, Object model) {
+    public boolean computePaths() {
+        return computePaths;
+    }
 
-        if(forUpdate) {
+    public boolean isEmpty() {
+        return resultIndex == 0;
+    }
+
+    public boolean containsOption(Option option) {
+        return configuration.containsOption(option);
+    }
+
+    int upstreamArrayIndex() {
+        return upstreamArrayIndex;
+    }
+
+    PathToken upstreamArrayTarget() {
+        return upstreamArrayTarget;
+    }
+
+    void setUpstreamArrayIndex(int idx, PathToken target) {
+        this.upstreamArrayIndex = idx;
+        this.upstreamArrayTarget = target;
+    }
+
+    void ensureResultCapacity(int additional, boolean exactLeaf) {
+        if (additional <= 10 || hasEvaluationListeners) {
+            return;
+        }
+        int bounded = exactLeaf ? additional : Math.min(additional, 1024);
+        int target = resultIndex + bounded;
+        if (valueResult instanceof ArrayList<?> list) {
+            list.ensureCapacity(target);
+        }
+        if (pathResult instanceof ArrayList<?> list) {
+            list.ensureCapacity(target);
+        }
+    }
+
+    public void addResult(String path, PathRef operation, Object model) {
+        if (forUpdate) {
             updateOperations.add(operation);
         }
 
-        configuration.jsonProvider().setArrayIndex(valueResult, resultIndex, model);
-        configuration.jsonProvider().setArrayIndex(pathResult, resultIndex, path);
+        if (computeValues) {
+            jsonProvider.setArrayIndex(valueResult, resultIndex, model);
+        }
+        if (computePaths) {
+            jsonProvider.setArrayIndex(pathResult, resultIndex, path);
+        }
         resultIndex++;
-        if(!configuration().getEvaluationListeners().isEmpty()){
+        if (hasEvaluationListeners) {
             int idx = resultIndex - 1;
-            for (EvaluationListener listener : configuration().getEvaluationListeners()) {
+            for (EvaluationListener listener : configuration.getEvaluationListeners()) {
                 EvaluationListener.EvaluationContinuation continuation = listener.resultFound(new FoundResultImpl(idx, path, model));
-                if(EvaluationListener.EvaluationContinuation.ABORT == continuation){
+                if (EvaluationListener.EvaluationContinuation.ABORT == continuation) {
                     throw ABORT_EVALUATION;
                 }
             }
         }
     }
 
-
     public JsonProvider jsonProvider() {
-        return configuration.jsonProvider();
+        return jsonProvider;
     }
 
     public Set<Option> options() {
@@ -118,9 +182,10 @@ public class EvaluationContextImpl implements EvaluationContext {
     }
 
     public Collection<PathRef> updateOperations(){
-
+        if (updateOperations == null || updateOperations.isEmpty()) {
+            return Collections.emptyList();
+        }
         Collections.sort(updateOperations);
-
         return Collections.unmodifiableCollection(updateOperations);
     }
 
@@ -135,72 +200,48 @@ public class EvaluationContextImpl implements EvaluationContext {
     @Override
     public <T> T getValue(boolean unwrap) {
         if (path.isDefinite()) {
-            if(resultIndex == 0) {
+            if (resultIndex == 0) {
                 if (suppressExceptions) {
                     return null;
                 }
                 throw new PathNotFoundException("No results for path: " + path.toString());
             }
-            int len = jsonProvider().length(valueResult);
-            Object value = (len > 0) ? jsonProvider().getArrayIndex(valueResult, len-1) : null;
+            int len = jsonProvider.length(valueResult);
+            Object value = (len > 0) ? jsonProvider.getArrayIndex(valueResult, len - 1) : null;
             if (value != null && unwrap){
-              value = jsonProvider().unwrap(value);
+              value = jsonProvider.unwrap(value);
             }
             return (T) value;
         }
-        return (T)valueResult;
+        return (T) valueResult;
     }
 
     @SuppressWarnings("unchecked")
     @Override
     public <T> T getPath() {
-        if(resultIndex == 0) {
+        if (resultIndex == 0) {
             if (suppressExceptions) {
                 return null;
             }
             throw new PathNotFoundException("No results for path: " + path.toString());
         }
-        return (T)pathResult;
+        return (T) pathResult;
     }
 
     @Override
     public List<String> getPathList() {
-        List<String> res = new ArrayList<String>();
-        if(resultIndex > 0){
-            Iterable<?> objects = configuration.jsonProvider().toIterable(pathResult);
-            for (Object o : objects) {
-                res.add((String)o);
-            }
+        if (resultIndex == 0 || pathResult == null) {
+            return new ArrayList<>(0);
+        }
+        List<String> res = new ArrayList<>(resultIndex);
+        Iterable<?> objects = jsonProvider.toIterable(pathResult);
+        for (Object o : objects) {
+            res.add((String) o);
         }
         return res;
     }
 
-    private static class FoundResultImpl implements EvaluationListener.FoundResult {
-
-        private final int index;
-        private final String path;
-        private final Object result;
-
-        private FoundResultImpl(int index, String path, Object result) {
-            this.index = index;
-            this.path = path;
-            this.result = result;
-        }
-
-        @Override
-        public int index() {
-            return index;
-        }
-
-        @Override
-        public String path() {
-            return path;
-        }
-
-        @Override
-        public Object result() {
-            return result;
-        }
+    private record FoundResultImpl(int index, String path, Object result) implements EvaluationListener.FoundResult {
     }
 
 }

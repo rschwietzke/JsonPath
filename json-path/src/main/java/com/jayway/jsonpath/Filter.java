@@ -27,6 +27,27 @@ import static java.util.Arrays.asList;
  */
 public abstract class Filter implements Predicate {
 
+    static {
+        FilterCompiler.registerContextReusableChecker(Filter::isPredicateContextReusable);
+    }
+
+    static boolean isPredicateContextReusable(Predicate predicate) {
+        if (FilterCompiler.isCompiledFilter(predicate)) {
+            return FilterCompiler.isContextReusable(predicate);
+        }
+        if (predicate instanceof Filter f) {
+            return f.isContextReusable();
+        }
+        if (predicate instanceof Criteria c) {
+            return !c.hasCustomPredicate();
+        }
+        return false;
+    }
+
+    boolean isContextReusable() {
+        return false;
+    }
+
     /**
      * Creates a new Filter based on given criteria
      * @param predicate criteria
@@ -75,6 +96,11 @@ public abstract class Filter implements Predicate {
         }
 
         @Override
+        boolean isContextReusable() {
+            return isPredicateContextReusable(predicate);
+        }
+
+        @Override
         public boolean apply(PredicateContext ctx) {
             return predicate.apply(ctx);
         }
@@ -100,6 +126,16 @@ public abstract class Filter implements Predicate {
 
         private AndFilter(Predicate left, Predicate right) {
             this(asList(left, right));
+        }
+
+        @Override
+        boolean isContextReusable() {
+            for (Predicate predicate : predicates) {
+                if (!isPredicateContextReusable(predicate)) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         public Filter and(final Predicate other){
@@ -148,6 +184,11 @@ public abstract class Filter implements Predicate {
         private OrFilter(Predicate left, Predicate right) {
             this.left = left;
             this.right = right;
+        }
+
+        @Override
+        boolean isContextReusable() {
+            return isPredicateContextReusable(left) && isPredicateContextReusable(right);
         }
 
         public Filter and(final Predicate other){

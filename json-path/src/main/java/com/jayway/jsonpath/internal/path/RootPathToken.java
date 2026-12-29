@@ -19,7 +19,7 @@ import com.jayway.jsonpath.internal.PathRef;
 /**
  *
  */
-public class RootPathToken extends PathToken {
+public class RootPathToken extends PathToken implements PathTokenAppender {
 
     private PathToken tail;
     private int tokenCount;
@@ -27,7 +27,7 @@ public class RootPathToken extends PathToken {
 
 
     RootPathToken(char rootToken) {
-        this.rootToken = Character.toString(rootToken);
+        this.rootToken = rootToken == '$' ? "$" : (rootToken == '@' ? "@" : Character.toString(rootToken));
         this.tail = this;
         this.tokenCount = 1;
     }
@@ -47,23 +47,23 @@ public class RootPathToken extends PathToken {
         return this;
     }
 
+    @Override
+    public PathTokenAppender appendPathToken(PathToken next) {
+        append(next);
+        return this;
+    }
+
     public PathTokenAppender getPathTokenAppender(){
-        return new PathTokenAppender(){
-            @Override
-            public PathTokenAppender appendPathToken(PathToken next) {
-                append(next);
-                return this;
-            }
-        };
+        return this;
     }
 
     @Override
     public void evaluate(String currentPath, PathRef pathRef, Object model, EvaluationContextImpl ctx) {
         if (isLeaf()) {
-            PathRef op = ctx.forUpdate() ?  pathRef : PathRef.NO_OP;
+            PathRef op = ctx.forUpdate() ? pathRef : PathRef.NO_OP;
             ctx.addResult(rootToken, op, model);
         } else {
-            next().evaluate(rootToken, pathRef, model, ctx);
+            next().evaluate(ctx.computePaths() ? rootToken : "", pathRef, model, ctx);
         }
     }
 
@@ -83,5 +83,10 @@ public class RootPathToken extends PathToken {
 
     public void setTail(PathToken token) {
         this.tail = token;
+    }
+
+    @Override
+    PathToken copySingleToken() {
+        return new RootPathToken(rootToken.charAt(0));
     }
 }

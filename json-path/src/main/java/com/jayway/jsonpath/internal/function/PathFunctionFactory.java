@@ -30,9 +30,18 @@ public class PathFunctionFactory {
 
     public static final Map<String, Class> FUNCTIONS;
 
+    // Shared stateless function singletons to avoid per-invocation allocation and reflection
+    private static final PathFunction CONCAT_INSTANCE = new Concatenate();
+    private static final PathFunction LENGTH_INSTANCE = new Length();
+    private static final PathFunction APPEND_INSTANCE = new Append();
+    private static final PathFunction KEYS_INSTANCE = new KeySetFunction();
+    private static final PathFunction FIRST_INSTANCE = new First();
+    private static final PathFunction LAST_INSTANCE = new Last();
+    private static final PathFunction INDEX_INSTANCE = new Index();
+
     static {
         // New functions should be added here and ensure the name is not overridden
-        Map<String, Class> map = new HashMap<String, Class>();
+        Map<String, Class> map = new HashMap<>();
 
         // Math Functions
         map.put("avg", Average.class);
@@ -49,12 +58,11 @@ public class PathFunctionFactory {
         map.put("size", Length.class);
         map.put("append", Append.class);
         map.put("keys", KeySetFunction.class);
-        
+
         // Sequential Functions
         map.put("first", First.class);
         map.put("last", Last.class);
         map.put("index", Index.class);
-
 
         FUNCTIONS = Collections.unmodifiableMap(map);
     }
@@ -74,15 +82,35 @@ public class PathFunctionFactory {
      * @throws InvalidPathException
      */
     public static PathFunction newFunction(String name) throws InvalidPathException {
-        Class functionClazz = FUNCTIONS.get(name);
-        if(functionClazz == null){
+        if (name == null) {
+            throw new InvalidPathException("Function with name: null does not exist.");
+        }
+        return switch (name) {
+            case "avg" -> new Average();
+            case "stddev" -> new StandardDeviation();
+            case "sum" -> new Sum();
+            case "min" -> new Min();
+            case "max" -> new Max();
+            case "concat" -> CONCAT_INSTANCE;
+            case Length.TOKEN_NAME, "size" -> LENGTH_INSTANCE;
+            case "append" -> APPEND_INSTANCE;
+            case "keys" -> KEYS_INSTANCE;
+            case "first" -> FIRST_INSTANCE;
+            case "last" -> LAST_INSTANCE;
+            case "index" -> INDEX_INSTANCE;
+            default -> createFromRegistry(name);
+        };
+    }
+
+    private static PathFunction createFromRegistry(String name) {
+        Class<?> functionClazz = FUNCTIONS.get(name);
+        if (functionClazz == null) {
             throw new InvalidPathException("Function with name: " + name + " does not exist.");
-        } else {
-            try {
-                return (PathFunction)functionClazz.newInstance();
-            } catch (Exception e) {
-                throw new InvalidPathException("Function of name: " + name + " cannot be created", e);
-            }
+        }
+        try {
+            return (PathFunction) functionClazz.getDeclaredConstructor().newInstance();
+        } catch (Exception e) {
+            throw new InvalidPathException("Function of name: " + name + " cannot be created", e);
         }
     }
 }

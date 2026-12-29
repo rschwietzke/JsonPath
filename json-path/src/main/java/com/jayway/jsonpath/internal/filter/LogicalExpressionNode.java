@@ -7,7 +7,7 @@ import java.util.Collection;
 import java.util.List;
 
 public class LogicalExpressionNode extends ExpressionNode {
-    protected List<ExpressionNode> chain = new ArrayList<ExpressionNode>();
+    protected List<ExpressionNode> chain;
     private final LogicalOperator operator;
 
     public static ExpressionNode createLogicalNot(ExpressionNode op) {
@@ -31,13 +31,14 @@ public class LogicalExpressionNode extends ExpressionNode {
     }
 
     private LogicalExpressionNode(ExpressionNode left, LogicalOperator operator, ExpressionNode right) {
-        chain.add(left);
-        chain.add(right);
+        this.chain = new ArrayList<>(2);
+        this.chain.add(left);
+        this.chain.add(right);
         this.operator = operator;
     }
 
     private LogicalExpressionNode(LogicalOperator operator, Collection<ExpressionNode> operands) {
-        chain.addAll(operands);
+        this.chain = new ArrayList<>(operands);
         this.operator = operator;
     }
 
@@ -65,24 +66,37 @@ public class LogicalExpressionNode extends ExpressionNode {
 
     @Override
     public boolean apply(PredicateContext ctx) {
-        if(operator == LogicalOperator.OR){
-            for (ExpressionNode expression : chain) {
-                if(expression.apply(ctx)){
+        List<ExpressionNode> ops = this.chain;
+        int size = ops.size();
+        if (operator == LogicalOperator.OR) {
+            for (int i = 0; i < size; i++) {
+                if (ops.get(i).apply(ctx)) {
                     return true;
                 }
             }
             return false;
         } else if (operator == LogicalOperator.AND) {
-            for (ExpressionNode expression : chain) {
-                if(!expression.apply(ctx)){
+            for (int i = 0; i < size; i++) {
+                if (!ops.get(i).apply(ctx)) {
                     return false;
                 }
             }
             return true;
         } else {
-            ExpressionNode expression = chain.get(0);
-            return !expression.apply(ctx);
+            return !ops.get(0).apply(ctx);
         }
+    }
+
+    @Override
+    public boolean containsCustomPredicate() {
+        List<ExpressionNode> ops = this.chain;
+        for (int i = 0, size = ops.size(); i < size; i++) {
+            ExpressionNode op = ops.get(i);
+            if (op != null && op.containsCustomPredicate()) {
+                return true;
+            }
+        }
+        return false;
     }
 
 }

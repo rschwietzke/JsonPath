@@ -49,9 +49,30 @@ public class FilterCompiler  {
 
     private CharacterIndex filter;
 
+    private static volatile java.util.function.Predicate<Predicate> contextReusableChecker;
+
     public static Filter compile(String filterString) {
         FilterCompiler compiler = new FilterCompiler(filterString);
         return new CompiledFilter(compiler.compile());
+    }
+
+    public static void registerContextReusableChecker(java.util.function.Predicate<Predicate> checker) {
+        contextReusableChecker = checker;
+    }
+
+    public static boolean isCompiledFilter(Predicate predicate) {
+        return predicate instanceof CompiledFilter;
+    }
+
+    public static boolean isContextReusable(Predicate predicate) {
+        if (predicate instanceof CompiledFilter cf) {
+            return !(cf.predicate instanceof ExpressionNode en) || !en.containsCustomPredicate();
+        }
+        if (predicate instanceof ExpressionNode en) {
+            return !en.containsCustomPredicate();
+        }
+        java.util.function.Predicate<Predicate> checker = contextReusableChecker;
+        return checker != null && checker.test(predicate);
     }
 
     private FilterCompiler(String filterString) {
@@ -128,12 +149,16 @@ public class FilterCompiler  {
      */
 
     private ExpressionNode readLogicalOR() {
-        final List<ExpressionNode> ops = new ArrayList<ExpressionNode>();
-        ops.add(readLogicalAND());
+        ExpressionNode first = readLogicalAND();
+        List<ExpressionNode> ops = null;
 
         while (true) {
             int savepoint = filter.position();
             if (filter.hasSignificantSubSequence(LogicalOperator.OR.getOperatorString())) {
+                if (ops == null) {
+                    ops = new ArrayList<>(4);
+                    ops.add(first);
+                }
                 ops.add(readLogicalAND());
             } else {
                 filter.setPosition(savepoint);
@@ -141,17 +166,20 @@ public class FilterCompiler  {
             }
         }
 
-        return 1 == ops.size() ? ops.get(0) : LogicalExpressionNode.createLogicalOr(ops);
+        return ops == null ? first : LogicalExpressionNode.createLogicalOr(ops);
     }
 
     private ExpressionNode readLogicalAND() {
-        /// @fixme copy-pasted
-        final List<ExpressionNode> ops = new ArrayList<ExpressionNode>();
-        ops.add(readLogicalANDOperand());
+        ExpressionNode first = readLogicalANDOperand();
+        List<ExpressionNode> ops = null;
 
         while (true) {
             int savepoint = filter.position();
             if (filter.hasSignificantSubSequence(LogicalOperator.AND.getOperatorString())) {
+                if (ops == null) {
+                    ops = new ArrayList<>(4);
+                    ops.add(first);
+                }
                 ops.add(readLogicalANDOperand());
             } else {
                 filter.setPosition(savepoint);
@@ -159,7 +187,7 @@ public class FilterCompiler  {
             }
         }
 
-        return 1 == ops.size() ? ops.get(0) : LogicalExpressionNode.createLogicalAnd(ops);
+        return ops == null ? first : LogicalExpressionNode.createLogicalAnd(ops);
     }
 
     private ExpressionNode readLogicalANDOperand() {
@@ -189,12 +217,17 @@ public class FilterCompiler  {
     private RelationalExpressionNode readExpression() {
         ValueNode left = readValueNode();
         int savepoint = filter.position();
-        try {
-            RelationalOperator operator = readRelationalOperator();
-            ValueNode right = readValueNode();
-            return new RelationalExpressionNode(left, operator, right);
-        }
-        catch (InvalidPathException exc) {
+        filter.skipBlanks();
+        if (filter.inBounds() && !expressionIsTerminatedAtCurrent()) {
+            try {
+                RelationalOperator operator = readRelationalOperator();
+                ValueNode right = readValueNode();
+                return new RelationalExpressionNode(left, operator, right);
+            }
+            catch (InvalidPathException exc) {
+                filter.setPosition(savepoint);
+            }
+        } else {
             filter.setPosition(savepoint);
         }
 
@@ -203,6 +236,11 @@ public class FilterCompiler  {
         RelationalOperator operator = RelationalOperator.EXISTS;
         ValueNode right = left.asPathNode().shouldExists() ? ValueNodes.TRUE : ValueNodes.FALSE;
         return new RelationalExpressionNode(left, operator, right);
+    }
+
+    private boolean expressionIsTerminatedAtCurrent() {
+        char c = filter.currentChar();
+        return c == CLOSE_PARENTHESIS || c == AND || c == OR;
     }
 
     private LogicalOperator readLogicalOperator(){
@@ -217,7 +255,9 @@ public class FilterCompiler  {
             throw new InvalidPathException("Expected logical operator");
         }
         filter.incrementPosition(logicalOperator.length());
-        logger.trace("LogicalOperator from {} to {} -> [{}]", begin, end, logicalOperator);
+        if (logger.isTraceEnabled()) {
+            logger.trace("LogicalOperator from {} to {} -> [{}]", begin, end, logicalOperator);
+        }
 
         return LogicalOperator.fromString(logicalOperator.toString());
     }
@@ -236,7 +276,9 @@ public class FilterCompiler  {
         }
 
         CharSequence operator = filter.subSequence(begin, filter.position());
-        logger.trace("Operator from {} to {} -> [{}]", begin, filter.position()-1, operator);
+        if (logger.isTraceEnabled()) {
+            logger.trace("Operator from {} to {} -> [{}]", begin, filter.position()-1, operator);
+        }
         return RelationalOperator.fromString(operator.toString());
     }
 
@@ -245,7 +287,9 @@ public class FilterCompiler  {
         if(filter.currentChar() == NULL && filter.inBounds(filter.position() + 3)){
             CharSequence nullValue = filter.subSequence(filter.position(), filter.position() + 4);
             if("null".equals(nullValue.toString())){
-                logger.trace("NullLiteral from {} to {} -> [{}]", begin, filter.position()+3, nullValue);
+                if (logger.isTraceEnabled()) {
+                    logger.trace("NullLiteral from {} to {} -> [{}]", begin, filter.position()+3, nullValue);
+                }
                 filter.incrementPosition(nullValue.length());
                 return ValueNode.createNullNode();
             }
@@ -269,17 +313,17 @@ public class FilterCompiler  {
             filter.setPosition(closingIndex + 1);
         }
         CharSequence json = filter.subSequence(begin, filter.position());
-        logger.trace("JsonLiteral from {} to {} -> [{}]", begin, filter.position(), json);
+        if (logger.isTraceEnabled()) {
+            logger.trace("JsonLiteral from {} to {} -> [{}]", begin, filter.position(), json);
+        }
         return ValueNode.createJsonNode(json);
 
     }
 
     private int endOfFlags(int position) {
         int endIndex = position;
-        char[] currentChar = new char[1];
         while (filter.inBounds(endIndex)) {
-            currentChar[0] = filter.charAt(endIndex);
-            if (PatternFlag.parseFlags(currentChar) > 0) {
+            if (PatternFlag.getCodeByFlag(filter.charAt(endIndex)) > 0) {
                 endIndex++;
                 continue;
             }
@@ -297,14 +341,15 @@ public class FilterCompiler  {
             if (filter.inBounds(closingIndex+1)) {
                 int endFlagsIndex = endOfFlags(closingIndex + 1);
                 if (endFlagsIndex > closingIndex) {
-                    CharSequence flags = filter.subSequence(closingIndex + 1, endFlagsIndex);
-                    closingIndex += flags.length();
+                    closingIndex = endFlagsIndex - 1;
                 }
             }
             filter.setPosition(closingIndex + 1);
         }
         CharSequence pattern = filter.subSequence(begin, filter.position());
-        logger.trace("PatternNode from {} to {} -> [{}]", begin, filter.position(), pattern);
+        if (logger.isTraceEnabled()) {
+            logger.trace("PatternNode from {} to {} -> [{}]", begin, filter.position(), pattern);
+        }
         return ValueNode.createPatternNode(pattern);
     }
 
@@ -318,7 +363,9 @@ public class FilterCompiler  {
             filter.setPosition(closingSingleQuoteIndex + 1);
         }
         CharSequence stringLiteral = filter.subSequence(begin, filter.position());
-        logger.trace("StringLiteral from {} to {} -> [{}]", begin, filter.position(), stringLiteral);
+        if (logger.isTraceEnabled()) {
+            logger.trace("StringLiteral from {} to {} -> [{}]", begin, filter.position(), stringLiteral);
+        }
         return ValueNode.createStringNode(stringLiteral, true);
     }
 
@@ -329,7 +376,9 @@ public class FilterCompiler  {
             filter.incrementPosition(1);
         }
         CharSequence numberLiteral = filter.subSequence(begin, filter.position());
-        logger.trace("NumberLiteral from {} to {} -> [{}]", begin, filter.position(), numberLiteral);
+        if (logger.isTraceEnabled()) {
+            logger.trace("NumberLiteral from {} to {} -> [{}]", begin, filter.position(), numberLiteral);
+        }
         return ValueNode.createNumberNode(numberLiteral);
     }
 
@@ -345,7 +394,9 @@ public class FilterCompiler  {
             throw new InvalidPathException("Expected boolean literal");
         }
         filter.incrementPosition(boolValue.length());
-        logger.trace("BooleanLiteral from {} to {} -> [{}]", begin, end, boolValue);
+        if (logger.isTraceEnabled()) {
+            logger.trace("BooleanLiteral from {} to {} -> [{}]", begin, end, boolValue);
+        }
 
         return ValueNode.createBooleanNode(boolValue);
     }

@@ -34,15 +34,15 @@ public abstract class ArrayPathToken extends PathToken {
     protected boolean checkArrayModel(String currentPath, Object model, EvaluationContextImpl ctx) {
         if (model == null){
             if (!isUpstreamDefinite()
-                    || ctx.options().contains(Option.SUPPRESS_EXCEPTIONS)) {
+                    || ctx.containsOption(Option.SUPPRESS_EXCEPTIONS)) {
                 return false;
             } else {
-                throw new PathNotFoundException("The path " + currentPath + " is null");
+                throw new PathNotFoundException("The path " + resolveUpstreamPath(currentPath, ctx) + " is null");
             }
         }
         if (!ctx.jsonProvider().isArray(model)) {
             if (!isUpstreamDefinite()
-                    || ctx.options().contains(Option.SUPPRESS_EXCEPTIONS)) {
+                    || ctx.containsOption(Option.SUPPRESS_EXCEPTIONS)) {
                 return false;
             } else {
                 throw new PathNotFoundException(format("Filter: %s can only be applied to arrays. Current context is: %s", toString(), model));

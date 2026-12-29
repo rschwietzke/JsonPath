@@ -14,11 +14,12 @@ public final class DefaultsImpl implements Defaults {
 
   public static final DefaultsImpl INSTANCE = new DefaultsImpl();
 
+  private final JsonProvider jsonProvider = new JsonSmartJsonProvider();
   private final MappingProvider mappingProvider = new JsonSmartMappingProvider();
 
   @Override
   public JsonProvider jsonProvider() {
-    return new JsonSmartJsonProvider();
+    return jsonProvider;
   }
 
   @Override

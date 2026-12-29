@@ -16,32 +16,42 @@ package com.jayway.jsonpath.internal.function.latebinding;
 
 import com.jayway.jsonpath.Configuration;
 import com.jayway.jsonpath.internal.Path;
+import com.jayway.jsonpath.internal.path.CompiledPath;
 
 import java.util.Objects;
 
 /**
  * Defines the contract for late bindings, provides document state and enough context to perform the evaluation at a later
  * date such that we can operate on a dynamically changing value.
- *
- * Acts like a lambda function with references, but since we're supporting JDK 6+, we're left doing this...
- *
  */
 public class PathLateBindingValue implements ILateBindingValue {
     private final Path path;
-    private final String rootDocument;
+    private final Object rootDocument;
     private final Configuration configuration;
     private final Object result;
+
     public PathLateBindingValue(final Path path, final Object rootDocument, final Configuration configuration) {
         this.path = path;
-        this.rootDocument = rootDocument.toString();
+        this.rootDocument = rootDocument;
         this.configuration = configuration;
-        this.result = path.evaluate(rootDocument, rootDocument, configuration).getValue();
+        if (path instanceof CompiledPath cp && !configuration.hasEvaluationListeners()) {
+            if (cp.isFastDefinite()) {
+                boolean suppress = configuration.containsOption(com.jayway.jsonpath.Option.SUPPRESS_EXCEPTIONS);
+                Object val = cp.evaluateDefiniteFast(rootDocument, configuration, true, suppress);
+                this.result = (val == CompiledPath.NOT_FOUND) ? null : val;
+            } else {
+                this.result = cp.evaluateWithExactPathsOnError(rootDocument, rootDocument, configuration, false, false, true).getValue();
+            }
+        } else {
+            this.result = path.evaluate(rootDocument, rootDocument, configuration).getValue();
+        }
     }
 
     /**
      *
      * @return the late value
      */
+    @Override
     public Object get() {
         return result;
     }
@@ -52,7 +62,7 @@ public class PathLateBindingValue implements ILateBindingValue {
         if (o == null || getClass() != o.getClass()) return false;
         PathLateBindingValue that = (PathLateBindingValue) o;
         return Objects.equals(path, that.path) &&
-                rootDocument.equals(that.rootDocument) &&
+                Objects.equals(rootDocument, that.rootDocument) &&
                 Objects.equals(configuration, that.configuration);
     }
 }

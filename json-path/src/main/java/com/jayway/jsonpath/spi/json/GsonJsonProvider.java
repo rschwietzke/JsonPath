@@ -37,12 +37,14 @@ public class GsonJsonProvider extends AbstractJsonProvider {
 
     private static final JsonParser PARSER = new JsonParser();
     private final Gson gson;
+    private final boolean defaultGson;
 
     /**
      * Initializes the {@code GsonJsonProvider} using the default {@link Gson} object.
      */
     public GsonJsonProvider() {
-        this(new Gson());
+        this.gson = new Gson();
+        this.defaultGson = true;
     }
 
     /**
@@ -52,6 +54,7 @@ public class GsonJsonProvider extends AbstractJsonProvider {
      */
     public GsonJsonProvider(final Gson gson) {
         this.gson = gson;
+        this.defaultGson = false;
     }
 
     public Object unwrap(final Object o) {
@@ -92,15 +95,19 @@ public class GsonJsonProvider extends AbstractJsonProvider {
                 n instanceof BigInteger;
     }
 
+    private static final BigDecimal BIG_DECIMAL_INT_MAX = BigDecimal.valueOf(Integer.MAX_VALUE);
+    private static final BigDecimal BIG_DECIMAL_LONG_MAX = BigDecimal.valueOf(Long.MAX_VALUE);
+
     private static Number unwrapNumber(final Number n) {
         Number unwrapped;
 
         if (!isPrimitiveNumber(n)) {
             BigDecimal bigDecimal = new BigDecimal(n.toString());
             if (bigDecimal.scale() <= 0) {
-                if (bigDecimal.abs().compareTo(new BigDecimal(Integer.MAX_VALUE)) <= 0) {
+                BigDecimal abs = bigDecimal.abs();
+                if (abs.compareTo(BIG_DECIMAL_INT_MAX) <= 0) {
                     unwrapped = bigDecimal.intValue();
-                } else if (bigDecimal.abs().compareTo(new BigDecimal(Long.MAX_VALUE)) <= 0){
+                } else if (abs.compareTo(BIG_DECIMAL_LONG_MAX) <= 0){
                     unwrapped = bigDecimal.longValue();
                 } else {
                     unwrapped = bigDecimal;
@@ -175,13 +182,11 @@ public class GsonJsonProvider extends AbstractJsonProvider {
 
     @Override
     public Object getMapValue(final Object obj, final String key) {
-        JsonObject jsonObject = toJsonObject(obj);
-        Object o = jsonObject.get(key);
-        if (!jsonObject.has(key)) {
+        JsonElement o = toJsonObject(obj).get(key);
+        if (o == null) {
             return UNDEFINED;
-        } else {
-            return unwrap(o);
         }
+        return unwrap(o);
     }
 
     @Override
@@ -225,12 +230,7 @@ public class GsonJsonProvider extends AbstractJsonProvider {
 
     @Override
     public Collection<String> getPropertyKeys(final Object obj) {
-        List<String> keys = new ArrayList<String>();
-        for (Map.Entry<String, JsonElement> entry : toJsonObject(obj).entrySet()) {
-            keys.add(entry.getKey());
-        }
-
-        return keys;
+        return toJsonObject(obj).keySet();
     }
 
     @Override
@@ -238,10 +238,9 @@ public class GsonJsonProvider extends AbstractJsonProvider {
         if (isArray(obj)) {
             return toJsonArray(obj).size();
         } else if (isMap(obj)) {
-            return toJsonObject(obj).entrySet().size();
+            return toJsonObject(obj).size();
         } else {
-            if (obj instanceof JsonElement) {
-                JsonElement element = toJsonElement(obj);
+            if (obj instanceof JsonElement element) {
                 if (element.isJsonPrimitive()) {
                     return element.toString().length();
                 }
@@ -254,15 +253,46 @@ public class GsonJsonProvider extends AbstractJsonProvider {
     @Override
     public Iterable<?> toIterable(final Object obj) {
         JsonArray arr = toJsonArray(obj);
-        List<Object> values = new ArrayList<Object>(arr.size());
-        for (Object o : arr) {
-            values.add(unwrap(o));
-        }
+        return () -> new java.util.Iterator<Object>() {
+            private final java.util.Iterator<JsonElement> delegate = arr.iterator();
 
-        return values;
+            @Override
+            public boolean hasNext() {
+                return delegate.hasNext();
+            }
+
+            @Override
+            public Object next() {
+                return unwrap(delegate.next());
+            }
+        };
     }
 
     private JsonElement createJsonElement(final Object o) {
+        if (o == null) {
+            return com.google.gson.JsonNull.INSTANCE;
+        }
+        if (o instanceof JsonElement je) {
+            return je;
+        }
+        if (defaultGson) {
+            if (o instanceof String s) {
+                return new JsonPrimitive(s);
+            }
+            if (o instanceof Boolean b) {
+                return new JsonPrimitive(b);
+            }
+            if (o instanceof Integer || o instanceof Long || o instanceof Short || o instanceof Byte
+                    || o instanceof BigInteger || o instanceof BigDecimal) {
+                return new JsonPrimitive((Number) o);
+            }
+            if (o instanceof Double d && Double.isFinite(d)) {
+                return new JsonPrimitive(d);
+            }
+            if (o instanceof Float f && Float.isFinite(f)) {
+                return new JsonPrimitive(f);
+            }
+        }
         return gson.toJsonTree(o);
     }
 

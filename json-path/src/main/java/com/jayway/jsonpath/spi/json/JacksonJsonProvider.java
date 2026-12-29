@@ -23,8 +23,8 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedList;
 import java.util.List;
 
 
@@ -110,11 +110,26 @@ public class JacksonJsonProvider extends AbstractJsonProvider {
 
     @Override
     public List<Object> createArray() {
-        return new LinkedList<Object>();
+        return new ArrayList<>();
     }
 
     @Override
     public Object createMap() {
         return new LinkedHashMap<String, Object>();
+    }
+
+    @Override
+    public boolean usesRawCollections() {
+        return getClass() == JacksonJsonProvider.class;
+    }
+
+    @Override
+    public boolean supportsDirectDefiniteRead() {
+        return getClass() == JacksonJsonProvider.class;
+    }
+
+    @Override
+    public boolean isDirectDefiniteResult(Object value) {
+        return true;
     }
 }

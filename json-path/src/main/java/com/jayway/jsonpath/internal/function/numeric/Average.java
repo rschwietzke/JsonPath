@@ -7,8 +7,8 @@ package com.jayway.jsonpath.internal.function.numeric;
  */
 public class Average extends AbstractAggregation {
 
-    private Double summation = 0d;
-    private Double count = 0d;
+    private double summation = 0d;
+    private long count = 0L;
 
     @Override
     protected void next(Number value) {
@@ -18,7 +18,7 @@ public class Average extends AbstractAggregation {
 
     @Override
     protected Number getValue() {
-        if (count != 0d) {
+        if (count != 0L) {
             return summation / count;
         }
         return 0d;

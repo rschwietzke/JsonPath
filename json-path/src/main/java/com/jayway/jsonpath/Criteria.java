@@ -38,10 +38,15 @@ import static com.jayway.jsonpath.internal.filter.ValueNodes.ValueListNode;
 @SuppressWarnings("unchecked")
 public class Criteria implements Predicate {
 
+    static {
+        com.jayway.jsonpath.internal.filter.FilterCompiler.registerContextReusableChecker(Filter::isPredicateContextReusable);
+    }
+
     private final List<Criteria> criteriaChain;
     private ValueNode left;
     private RelationalOperator criteriaType;
     private ValueNode right;
+    private volatile RelationalExpressionNode cachedExpressionNode;
 
     private Criteria(List<Criteria> criteriaChain, ValueNode left) {
         this.left = left;
@@ -50,17 +55,37 @@ public class Criteria implements Predicate {
     }
 
     private Criteria(ValueNode left) {
-        this(new LinkedList<Criteria>(), left);
+        this(new ArrayList<>(2), left);
+    }
+
+    boolean hasCustomPredicate() {
+        List<Criteria> chain = this.criteriaChain;
+        for (int i = 0, size = chain.size(); i < size; i++) {
+            if (chain.get(i).criteriaType == RelationalOperator.MATCHES) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override
     public boolean apply(PredicateContext ctx) {
-        for (RelationalExpressionNode expressionNode : toRelationalExpressionNodes()) {
-            if(!expressionNode.apply(ctx)){
+        List<Criteria> chain = this.criteriaChain;
+        for (int i = 0, size = chain.size(); i < size; i++) {
+            if (!chain.get(i).getExpressionNode().apply(ctx)) {
                 return false;
             }
         }
         return true;
+    }
+
+    private RelationalExpressionNode getExpressionNode() {
+        RelationalExpressionNode node = this.cachedExpressionNode;
+        if (node == null || !node.matchesOperands(this.left, this.criteriaType, this.right)) {
+            node = new RelationalExpressionNode(this.left, this.criteriaType, this.right);
+            this.cachedExpressionNode = node;
+        }
+        return node;
     }
 
     @Override
@@ -69,8 +94,9 @@ public class Criteria implements Predicate {
     }
 
     private Collection<RelationalExpressionNode> toRelationalExpressionNodes(){
-        List<RelationalExpressionNode> nodes = new ArrayList<RelationalExpressionNode>(criteriaChain.size());
-        for (Criteria criteria : criteriaChain) {
+        List<RelationalExpressionNode> nodes = new ArrayList<>(criteriaChain.size());
+        for (int i = 0, size = criteriaChain.size(); i < size; i++) {
+            Criteria criteria = criteriaChain.get(i);
             nodes.add(new RelationalExpressionNode(criteria.left, criteria.criteriaType, criteria.right));
         }
         return nodes;

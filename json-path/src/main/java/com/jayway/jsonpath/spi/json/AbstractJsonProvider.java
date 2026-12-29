@@ -69,13 +69,9 @@ public abstract class AbstractJsonProvider implements JsonProvider {
      * @param key property key
      * @return the map entry or {@link com.jayway.jsonpath.spi.json.JsonProvider#UNDEFINED} for missing properties
      */
+    @SuppressWarnings("unchecked")
     public Object getMapValue(Object obj, String key){
-        Map m = (Map) obj;
-        if(!m.containsKey(key)){
-            return JsonProvider.UNDEFINED;
-        } else {
-            return m.get(key);
-        }
+        return ((Map<Object, Object>) obj).getOrDefault(key, JsonProvider.UNDEFINED);
     }
 
     /**
@@ -147,11 +143,11 @@ public abstract class AbstractJsonProvider implements JsonProvider {
      */
     public int length(Object obj) {
         if (isArray(obj)) {
-            return ((List) obj).size();
+            return ((List<?>) obj).size();
         } else if (isMap(obj)){
-            return getPropertyKeys(obj).size();
-        } else if(obj instanceof String){
-            return ((String)obj).length();
+            return (obj instanceof Map<?, ?> map) ? map.size() : getPropertyKeys(obj).size();
+        } else if(obj instanceof String s){
+            return s.length();
         }
         throw new JsonPathException("length operation cannot be applied to " + (obj != null ? obj.getClass().getName()
                 : "null"));
@@ -174,6 +170,30 @@ public abstract class AbstractJsonProvider implements JsonProvider {
     @Override
     public Object unwrap(Object obj) {
         return obj;
+    }
+
+    /**
+     * Indicates whether this provider represents JSON objects and arrays as standard Java
+     * {@link Map} and {@link List} instances containing already-unwrapped values.
+     */
+    public boolean usesRawCollections() {
+        return false;
+    }
+
+    /**
+     * Indicates whether this provider can use the fast definite-path reader directly.
+     */
+    public boolean supportsDirectDefiniteRead() {
+        return false;
+    }
+
+    /**
+     * Indicates whether a resolved definite read value can be returned directly without
+     * passing through {@link #createArray()} / {@link #setArrayIndex(Object, int, Object)}
+     * for provider-specific wrapping.
+     */
+    public boolean isDirectDefiniteResult(Object value) {
+        return false;
     }
 
 }

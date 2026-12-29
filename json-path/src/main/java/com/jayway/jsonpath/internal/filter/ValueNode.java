@@ -165,16 +165,16 @@ public abstract class ValueNode {
     public static ValueNode toValueNode(Object o){
 
         if(o == null) return NULL_NODE;
-        if(o instanceof ValueNode) return (ValueNode)o;
-        if(o instanceof Class) return createClassNode((Class)o);
+        if(o instanceof ValueNode vn) return vn;
+        if(o instanceof Class<?> c) return createClassNode(c);
         else if(isPath(o)) return new PathNode(o.toString(), false, false);
         else if(isJson(o)) return createJsonNode(o.toString());
-        else if(o instanceof String) return createStringNode(o.toString(), true);
+        else if(o instanceof String s) return createStringNode(s, true);
         else if(o instanceof Character) return createStringNode(o.toString(), false);
-        else if(o instanceof Number) return createNumberNode(o.toString());
-        else if(o instanceof Boolean) return createBooleanNode(o.toString());
-        else if(o instanceof Pattern) return createPatternNode((Pattern)o);
-        else if (o instanceof OffsetDateTime) return createOffsetDateTimeNode(o.toString());  //workaround for issue: https://github.com/json-path/JsonPath/issues/613
+        else if(o instanceof Number n) return createNumberNode(n);
+        else if(o instanceof Boolean b) return b ? TRUE : FALSE;
+        else if(o instanceof Pattern p) return createPatternNode(p);
+        else if (o instanceof OffsetDateTime odt) return createOffsetDateTimeNode(odt);  //workaround for issue: https://github.com/json-path/JsonPath/issues/613
         else throw new JsonPathException("Could not determine value type");
 
     }
@@ -189,6 +189,10 @@ public abstract class ValueNode {
 
     public static NumberNode createNumberNode(CharSequence charSequence){
         return new NumberNode(charSequence);
+    }
+
+    public static NumberNode createNumberNode(Number number){
+        return NumberNode.of(number);
     }
 
     public static BooleanNode createBooleanNode(CharSequence charSequence){
@@ -218,6 +222,10 @@ public abstract class ValueNode {
     //workaround for issue: https://github.com/json-path/JsonPath/issues/613
     public static OffsetDateTimeNode createOffsetDateTimeNode(CharSequence charSequence){
         return new OffsetDateTimeNode(charSequence);
+    }
+
+    public static OffsetDateTimeNode createOffsetDateTimeNode(OffsetDateTime dateTime){
+        return new OffsetDateTimeNode(dateTime);
     }
 
 
